@@ -29,6 +29,7 @@ type EngineOptions struct {
 	DockerStatePath  string           // where image last-use times are kept (default: ~/.local/state/thepurge/docker-images.json).
 	Now              func() time.Time // clock (default: time.Now).
 	Docker           docker.Ops       // docker cleanup backend (default: real docker CLI).
+	Colima           docker.Trimmer   // VM disk trim after the docker phase (default: real colima CLI).
 }
 
 // RunResult reports what one eviction pass did (or would do).
@@ -382,6 +383,17 @@ func runDockerPhase(cfg *config.Config, opts EngineOptions, usage *imageUsage) D
 		dr.Prunes = append(dr.Prunes, "volume rm "+v.Name)
 		dr.UnusedVolumes = append(dr.UnusedVolumes, v.Name)
 		dr.FreedBytes += v.Size
+	}
+	if opts.Apply && d.ColimaTrimEnabled() {
+		trimmer := opts.Colima
+		if trimmer == nil {
+			trimmer = docker.NewColima()
+		}
+		if ran, err := trimmer.Trim(ctx); err != nil {
+			dr.Errors = append(dr.Errors, fmt.Sprintf("colima fstrim failed: %v", err))
+		} else if ran {
+			dr.Prunes = append(dr.Prunes, "colima fstrim")
+		}
 	}
 	return dr
 }

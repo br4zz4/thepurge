@@ -68,6 +68,9 @@ type Docker struct {
 	BuilderCache   bool `yaml:"builder_cache"`
 	UnusedImages   bool `yaml:"unused_images"`
 	UnusedVolumes  bool `yaml:"unused_volumes"`
+	// ColimaTrim runs fstrim in the Colima VM after the docker phase so the
+	// host gets the freed space back. Absent means true.
+	ColimaTrim *bool `yaml:"colima_trim,omitempty"`
 	// UnusedMinAgeHours is how long an image or volume must stay without any
 	// container before unused_images / unused_volumes remove it. 0 means 48.
 	UnusedMinAgeHours int `yaml:"unused_min_age_hours"`
@@ -75,6 +78,9 @@ type Docker struct {
 	// into UnusedMinAgeHours.
 	LegacyUnusedImagesMinAgeHours int `yaml:"unused_images_min_age_hours,omitempty"`
 }
+
+// ColimaTrimEnabled reports whether the Colima disk trim is on (default on).
+func (d Docker) ColimaTrimEnabled() bool { return d.ColimaTrim == nil || *d.ColimaTrim }
 
 // Hook is one user command run around an eviction pass. Exactly one of Path
 // or Command must be set.

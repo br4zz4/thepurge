@@ -36,6 +36,7 @@ func renderConfig(cfg *config.Config) string {
 	fmt.Fprintf(&b, "  builder cache:   %v\n", cfg.Docker.BuilderCache)
 	fmt.Fprintf(&b, "  unused images:   %v\n", cfg.Docker.UnusedImages)
 	fmt.Fprintf(&b, "  unused volumes:  %v\n", cfg.Docker.UnusedVolumes)
+	fmt.Fprintf(&b, "  colima trim:     %v\n", cfg.Docker.ColimaTrimEnabled())
 
 	fmt.Fprintln(&b, "hooks:")
 	fmt.Fprintf(&b, "  pre_eviction:  %d\n", len(cfg.Hooks.PreEviction))
