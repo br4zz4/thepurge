@@ -10,11 +10,11 @@ import (
 )
 
 type dailyEnv struct {
-	home      string
-	normal    string
-	daily     string
-	state     string
-	now       time.Time
+	home   string
+	normal string
+	daily  string
+	state  string
+	now    time.Time
 }
 
 func newDailyEnv(t *testing.T) *dailyEnv {
