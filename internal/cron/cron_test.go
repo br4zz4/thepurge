@@ -376,3 +376,118 @@ func TestDueDaylightSavingSearchIsFast(t *testing.T) {
 		t.Errorf("DST searches took %v, want < 2s", elapsed)
 	}
 }
+
+func TestDueMidnightSlotInsideGapIsNotSkipped(t *testing.T) {
+	// arrange
+	sp := loadZone(t, "America/Sao_Paulo")
+	for _, spec := range []string{"@daily", "0 0 * * *"} {
+		t.Run(spec, func(t *testing.T) {
+			// arrange
+			s := mustParse(t, spec)
+			last := time.Date(2018, 11, 3, 12, 0, 0, 0, sp)
+
+			// act
+			beforeJump := s.Due(last, time.Date(2018, 11, 3, 23, 59, 0, 0, sp))
+			firstPass := s.Due(last, time.Date(2018, 11, 4, 1, 0, 0, 0, sp))
+			wholeDay := s.Due(last, time.Date(2018, 11, 4, 12, 0, 0, 0, sp))
+			afterFiring := s.Due(time.Date(2018, 11, 4, 1, 0, 0, 0, sp), time.Date(2018, 11, 4, 23, 59, 0, 0, sp))
+
+			// assert
+			if beforeJump {
+				t.Error("must not be due before the jump")
+			}
+			if !firstPass {
+				t.Error("slot inside the gap must fire on the first pass after the jump")
+			}
+			if !wholeDay {
+				t.Error("slot inside the gap must not be skipped over the whole day")
+			}
+			if afterFiring {
+				t.Error("must not fire again once it ran after the jump")
+			}
+		})
+	}
+}
+
+func TestDueGapSlotFiresAfterJumpInNewYork(t *testing.T) {
+	// arrange
+	ny := loadZone(t, "America/New_York")
+	s := mustParse(t, "30 2 * * *")
+	last := time.Date(2026, 3, 7, 12, 0, 0, 0, ny)
+
+	// act
+	beforeJump := s.Due(last, time.Date(2026, 3, 8, 1, 59, 0, 0, ny))
+	afterJump := s.Due(last, time.Date(2026, 3, 8, 3, 0, 0, 0, ny))
+	againSameDay := s.Due(time.Date(2026, 3, 8, 3, 0, 0, 0, ny), time.Date(2026, 3, 8, 23, 59, 0, 0, ny))
+	nextDay := s.Due(time.Date(2026, 3, 8, 3, 0, 0, 0, ny), time.Date(2026, 3, 9, 2, 30, 0, 0, ny))
+
+	// assert
+	if beforeJump {
+		t.Error("must not be due before the jump")
+	}
+	if !afterJump {
+		t.Error("02:30 slot must fire at the first pass after the jump (03:00)")
+	}
+	if againSameDay {
+		t.Error("must not fire twice on the gap day")
+	}
+	if !nextDay {
+		t.Error("next day 02:30 must be due")
+	}
+}
+
+func TestDueFallBackRepeatedHourDoesNotFireTwice(t *testing.T) {
+	// arrange
+	sp := loadZone(t, "America/Sao_Paulo")
+	firstOccurrence := time.Date(2019, 2, 17, 1, 30, 0, 0, time.UTC).In(sp)
+	secondOccurrence := time.Date(2019, 2, 17, 2, 30, 0, 0, time.UTC).In(sp)
+	for _, spec := range []string{"0 23 * * *", "30 23 * * *"} {
+		t.Run(spec, func(t *testing.T) {
+			// arrange
+			s := mustParse(t, spec)
+
+			// act
+			got := s.Due(firstOccurrence, secondOccurrence)
+
+			// assert
+			if got {
+				t.Errorf("Due(%v, %v) = true, want false: the repeated hour must not fire twice", firstOccurrence, secondOccurrence)
+			}
+		})
+	}
+}
+
+func TestDueFallBackHourFiresOnceBeforeTheRepeat(t *testing.T) {
+	// arrange
+	sp := loadZone(t, "America/Sao_Paulo")
+	s := mustParse(t, "30 23 * * *")
+	last := time.Date(2019, 2, 16, 12, 0, 0, 0, sp)
+	firstOccurrence := time.Date(2019, 2, 17, 1, 30, 0, 0, time.UTC).In(sp)
+
+	// act
+	got := s.Due(last, firstOccurrence)
+
+	// assert
+	if !got {
+		t.Error("slot at the first 23:30 must be due")
+	}
+}
+
+func TestDueConvertsNowToTheZoneOfLast(t *testing.T) {
+	// arrange
+	sp := loadZone(t, "America/Sao_Paulo")
+	s := mustParse(t, "0 0 * * *")
+	last := time.Date(2026, 1, 10, 22, 0, 0, 0, sp)
+
+	// act
+	notYet := s.Due(last, time.Date(2026, 1, 11, 2, 59, 0, 0, time.UTC))
+	reached := s.Due(last, time.Date(2026, 1, 11, 3, 0, 0, 0, time.UTC))
+
+	// assert
+	if notYet {
+		t.Error("02:59 UTC is 23:59 local, before the local midnight")
+	}
+	if !reached {
+		t.Error("03:00 UTC is 00:00 local, the slot is reached")
+	}
+}

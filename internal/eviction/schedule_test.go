@@ -30,7 +30,7 @@ func newSchedEnv(t *testing.T) *schedEnv {
 	e := &schedEnv{
 		home:  home,
 		state: filepath.Join(t.TempDir(), "state", "schedule.json"),
-		now:   time.Date(2026, 1, 10, 12, 30, 0, 0, time.UTC),
+		now:   time.Date(2026, 1, 10, 12, 30, 0, 0, time.Local),
 	}
 	e.refill(t)
 	return e
@@ -226,7 +226,7 @@ func TestRunDailyScheduleWaitsForMidnight(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.refill(t)
-	e.now = time.Date(2026, 1, 10, 23, 30, 0, 0, time.UTC)
+	e.now = time.Date(2026, 1, 10, 23, 30, 0, 0, time.Local)
 
 	// act
 	before, err := Run(e.cfg("", "@daily"), e.opts(true, 500))
@@ -240,7 +240,7 @@ func TestRunDailyScheduleWaitsForMidnight(t *testing.T) {
 	}
 
 	// arrange
-	e.now = time.Date(2026, 1, 11, 0, 5, 0, 0, time.UTC)
+	e.now = time.Date(2026, 1, 11, 0, 5, 0, 0, time.Local)
 
 	// act
 	after, err := Run(e.cfg("", "@daily"), e.opts(true, 500))
@@ -414,5 +414,46 @@ func TestRunScheduledGlobTargetUsesConfiguredPathAsStateKey(t *testing.T) {
 	st := e.readState(t)
 	if len(st) != 1 || !st["~/G/*"].Equal(e.now) {
 		t.Errorf("state = %v, want single key ~/G/*", st)
+	}
+}
+
+func TestLoadScheduleConvertsFixedOffsetToLocalZone(t *testing.T) {
+	// arrange
+	path := filepath.Join(t.TempDir(), "schedule.json")
+	if err := os.WriteFile(path, []byte(`{"~/A":"2026-01-10T09:30:00+05:00","~/B":"2026-01-10T04:30:00Z"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	want := time.Date(2026, 1, 10, 4, 30, 0, 0, time.UTC)
+
+	// act
+	st := loadSchedule(path)
+
+	// assert
+	for _, k := range []string{"~/A", "~/B"} {
+		got := st[k]
+		if !got.Equal(want) {
+			t.Errorf("%s = %v, want the same instant as %v", k, got, want)
+		}
+		if got.Location() != time.Local {
+			t.Errorf("%s location = %v, want time.Local", k, got.Location())
+		}
+	}
+}
+
+func TestLoadScheduleMissingOrInvalidFileIsEmpty(t *testing.T) {
+	// arrange
+	dir := t.TempDir()
+	bad := filepath.Join(dir, "bad.json")
+	if err := os.WriteFile(bad, []byte("not json"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// act
+	missing := loadSchedule(filepath.Join(dir, "none.json"))
+	invalid := loadSchedule(bad)
+
+	// assert
+	if len(missing) != 0 || len(invalid) != 0 {
+		t.Errorf("missing=%v invalid=%v, want both empty", missing, invalid)
 	}
 }
