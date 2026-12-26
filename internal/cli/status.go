@@ -57,9 +57,10 @@ func renderPotential(cfg *config.Config, out io.Writer) {
 		fsutil.FormatBytes(files+res.Docker.ReclaimableBytes))
 	fmt.Fprintf(out, "  files:      %s (%d files)\n", fsutil.FormatBytes(files), len(res.Candidates))
 	if res.Docker.Ran {
-		fmt.Fprintf(out, "  docker:     %s (images %s + build cache %s)\n",
+		fmt.Fprintf(out, "  docker:     %s (images %s + volumes %s + build cache %s)\n",
 			fsutil.FormatBytes(res.Docker.ReclaimableBytes),
-			fsutil.FormatBytes(res.Docker.ImagesBytes), fsutil.FormatBytes(res.Docker.BuildCacheBytes))
+			fsutil.FormatBytes(res.Docker.ImagesBytes), fsutil.FormatBytes(res.Docker.VolumesBytes),
+			fsutil.FormatBytes(res.Docker.BuildCacheBytes))
 	} else if res.Docker.SkippedReason != "" {
 		fmt.Fprintf(out, "  docker:     skipped (%s)\n", res.Docker.SkippedReason)
 	}

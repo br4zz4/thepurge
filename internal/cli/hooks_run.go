@@ -85,13 +85,16 @@ func renderDocker(d eviction.DockerResult, apply bool, out io.Writer, log *loggi
 		log.Info("docker freed %s (%v)", fsutil.FormatBytes(d.FreedBytes), d.Prunes)
 		return
 	}
-	fmt.Fprintf(out, "docker: reclaimable ~%s (images) + ~%s (build cache), %d dangling image(s)\n",
-		fsutil.FormatBytes(d.ImagesBytes), fsutil.FormatBytes(d.BuildCacheBytes), d.DanglingImageCount)
+	fmt.Fprintf(out, "docker: reclaimable ~%s (images) + ~%s (volumes) + ~%s (build cache), %d dangling image(s)\n",
+		fsutil.FormatBytes(d.ImagesBytes), fsutil.FormatBytes(d.VolumesBytes), fsutil.FormatBytes(d.BuildCacheBytes), d.DanglingImageCount)
 	for _, id := range d.DanglingImageIDs {
 		fmt.Fprintf(out, "  dangling %s\n", id)
 	}
 	for _, img := range d.UnusedImages {
 		fmt.Fprintf(out, "  unused   %s\n", img)
+	}
+	for _, v := range d.UnusedVolumes {
+		fmt.Fprintf(out, "  volume   %s\n", v)
 	}
 	log.Info("docker dry-run: reclaimable ~%s", fsutil.FormatBytes(d.ReclaimableBytes))
 }

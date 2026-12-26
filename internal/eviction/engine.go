@@ -186,20 +186,24 @@ func Run(cfg *config.Config, opts EngineOptions) (RunResult, error) {
 	return res, nil
 }
 
-// imageUsage is the image inventory observed at the start of a pass.
+// imageUsage is the image and volume inventory observed at the start of a pass.
 type imageUsage struct {
-	images  []docker.Image
-	inUse   map[string]bool
-	lastUse map[string]time.Time
-	now     time.Time
-	minAge  time.Duration
+	images     []docker.Image
+	inUse      map[string]bool
+	lastUse    map[string]time.Time
+	volumes    []docker.Volume
+	volInUse   map[string]bool
+	volLastUse map[string]time.Time
+	now        time.Time
+	minAge     time.Duration
 }
 
-// observeImages records which images are in use so unused_images can later
-// tell how long each has been idle. It runs on every pass, above threshold
-// too, and is best effort: any failure disables image removal for the pass.
+// observeImages records which images and volumes are in use so unused_images
+// and unused_volumes can later tell how long each has been idle. It runs on
+// every pass, above threshold too, and is best effort: any failure disables
+// removal of that kind for the pass.
 func observeImages(cfg *config.Config, opts EngineOptions, home string) *imageUsage {
-	if !cfg.Docker.Enabled || !cfg.Docker.UnusedImages {
+	if !cfg.Docker.Enabled || !(cfg.Docker.UnusedImages || cfg.Docker.UnusedVolumes) {
 		return nil
 	}
 	ops := opts.Docker
@@ -210,14 +214,6 @@ func observeImages(cfg *config.Config, opts EngineOptions, home string) *imageUs
 	if st, err := ops.Probe(ctx); err != nil || st != docker.StatusOK {
 		return nil
 	}
-	images, err := ops.Images(ctx)
-	if err != nil {
-		return nil
-	}
-	inUse, err := ops.InUseImageIDs(ctx)
-	if err != nil {
-		return nil
-	}
 	statePath := opts.DockerStatePath
 	if statePath == "" {
 		statePath = filepath.Join(home, ".local", "state", "thepurge", "docker-images.json")
@@ -226,15 +222,52 @@ func observeImages(cfg *config.Config, opts EngineOptions, home string) *imageUs
 	if opts.Now != nil {
 		now = opts.Now()
 	}
-	lastUse, err := docker.UsageStore{Path: statePath}.Observe(images, inUse, now)
-	if err != nil {
-		return nil
-	}
 	hours := cfg.Docker.UnusedMinAgeHours
 	if hours == 0 {
 		hours = 48
 	}
-	return &imageUsage{images: images, inUse: inUse, lastUse: lastUse, now: now, minAge: time.Duration(hours) * time.Hour}
+	u := &imageUsage{now: now, minAge: time.Duration(hours) * time.Hour}
+	if cfg.Docker.UnusedImages {
+		observeImageUse(ctx, ops, statePath, u)
+	}
+	if cfg.Docker.UnusedVolumes {
+		observeVolumeUse(ctx, ops, filepath.Join(filepath.Dir(statePath), "docker-volumes.json"), u)
+	}
+	return u
+}
+
+func observeImageUse(ctx context.Context, ops docker.Ops, statePath string, u *imageUsage) {
+	images, err := ops.Images(ctx)
+	if err != nil {
+		return
+	}
+	inUse, err := ops.InUseImageIDs(ctx)
+	if err != nil {
+		return
+	}
+	lastUse, err := docker.UsageStore{Path: statePath}.Observe(images, inUse, u.now)
+	if err != nil {
+		return
+	}
+	u.images, u.inUse, u.lastUse = images, inUse, lastUse
+}
+
+func observeVolumeUse(ctx context.Context, ops docker.Ops, statePath string, u *imageUsage) {
+	volumes, err := ops.Volumes(ctx)
+	if err != nil {
+		return
+	}
+	inUse := map[string]bool{}
+	names := make([]string, len(volumes))
+	for i, v := range volumes {
+		names[i] = v.Name
+		inUse[v.Name] = v.InUse
+	}
+	lastUse, err := docker.UsageStore{Path: statePath}.ObserveKeys(names, inUse, u.now)
+	if err != nil {
+		return
+	}
+	u.volumes, u.volInUse, u.volLastUse = volumes, inUse, lastUse
 }
 
 // DockerResult reports the docker cleanup phase. Its bytes are kept apart from
@@ -248,6 +281,8 @@ type DockerResult struct {
 	DanglingImageCount int
 	DanglingImageIDs   []string
 	UnusedImages       []string
+	UnusedVolumes      []string
+	VolumesBytes       int64
 	FreedBytes         int64
 	SkippedReason      string
 	Errors             []string
@@ -256,7 +291,7 @@ type DockerResult struct {
 func runDockerPhase(cfg *config.Config, opts EngineOptions, usage *imageUsage) DockerResult {
 	var dr DockerResult
 	d := cfg.Docker
-	if !d.Enabled || !(d.DanglingImages || d.UnusedImages || d.BuilderCache) {
+	if !d.Enabled || !(d.DanglingImages || d.UnusedImages || d.UnusedVolumes || d.BuilderCache) {
 		return dr
 	}
 
@@ -285,6 +320,10 @@ func runDockerPhase(cfg *config.Config, opts EngineOptions, usage *imageUsage) D
 	if d.UnusedImages && usage != nil {
 		stale = docker.Stale(usage.images, usage.inUse, usage.lastUse, usage.now, usage.minAge)
 	}
+	var staleVols []docker.Volume
+	if d.UnusedVolumes && usage != nil {
+		staleVols = docker.StaleVolumes(usage.volumes, usage.volInUse, usage.volLastUse, usage.now, usage.minAge)
+	}
 
 	if !opts.Apply {
 		if rec, err := ops.Reclaimable(ctx); err != nil {
@@ -296,7 +335,11 @@ func runDockerPhase(cfg *config.Config, opts EngineOptions, usage *imageUsage) D
 			dr.ImagesBytes += img.Size
 			dr.UnusedImages = append(dr.UnusedImages, img.Label())
 		}
-		dr.ReclaimableBytes = dr.ImagesBytes + dr.BuildCacheBytes
+		for _, v := range staleVols {
+			dr.VolumesBytes += v.Size
+			dr.UnusedVolumes = append(dr.UnusedVolumes, v.Name)
+		}
+		dr.ReclaimableBytes = dr.ImagesBytes + dr.VolumesBytes + dr.BuildCacheBytes
 		if d.DanglingImages {
 			if ids, err := ops.DanglingImageIDs(ctx); err == nil {
 				dr.DanglingImageCount = len(ids)
@@ -330,6 +373,15 @@ func runDockerPhase(cfg *config.Config, opts EngineOptions, usage *imageUsage) D
 		dr.Prunes = append(dr.Prunes, "image rm "+img.Label())
 		dr.UnusedImages = append(dr.UnusedImages, img.Label())
 		dr.FreedBytes += img.Size
+	}
+	for _, v := range staleVols {
+		if err := ops.RemoveVolume(ctx, v.Name); err != nil {
+			dr.Errors = append(dr.Errors, fmt.Sprintf("docker volume rm %s failed: %v", v.Name, err))
+			continue
+		}
+		dr.Prunes = append(dr.Prunes, "volume rm "+v.Name)
+		dr.UnusedVolumes = append(dr.UnusedVolumes, v.Name)
+		dr.FreedBytes += v.Size
 	}
 	return dr
 }

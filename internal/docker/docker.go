@@ -3,6 +3,7 @@ package docker
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -54,6 +55,8 @@ type Ops interface {
 	Images(ctx context.Context) ([]Image, error)
 	InUseImageIDs(ctx context.Context) (map[string]bool, error)
 	RemoveImage(ctx context.Context, id string) error
+	Volumes(ctx context.Context) ([]Volume, error)
+	RemoveVolume(ctx context.Context, name string) error
 	Prune(ctx context.Context, kind PruneKind) (PruneResult, error)
 }
 
@@ -265,4 +268,42 @@ func (c *Client) RemoveImage(ctx context.Context, id string) error {
 		}
 	}
 	return nil
+}
+
+// Volume is a local docker volume; InUse is true while any container, running
+// or stopped, references it.
+type Volume struct {
+	Name  string
+	Size  int64
+	InUse bool
+}
+
+// Volumes lists local volumes with their size and whether a container uses them.
+func (c *Client) Volumes(ctx context.Context) ([]Volume, error) {
+	out, err := c.run(ctx, queryTimeout, "system", "df", "-v", "--format", "json")
+	if err != nil {
+		return nil, err
+	}
+	var df struct {
+		Volumes []struct {
+			Name  string
+			Size  string
+			Links string
+		}
+	}
+	if err := json.Unmarshal([]byte(out), &df); err != nil {
+		return nil, fmt.Errorf("parse docker system df: %w", err)
+	}
+	vols := make([]Volume, 0, len(df.Volumes))
+	for _, v := range df.Volumes {
+		size, _ := fsutil.ParseBytes(v.Size)
+		vols = append(vols, Volume{Name: v.Name, Size: size, InUse: v.Links != "0"})
+	}
+	return vols, nil
+}
+
+// RemoveVolume removes one volume without force, so docker refuses if it is in use.
+func (c *Client) RemoveVolume(ctx context.Context, name string) error {
+	_, err := c.run(ctx, pruneTimeout, "volume", "rm", name)
+	return err
 }
