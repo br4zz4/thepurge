@@ -114,6 +114,7 @@ docker:
   builder_cache: true    # docker builder prune -f
   unused_images: false   # opt-in: also remove tagged images idle for a while
   unused_volumes: false  # opt-in: also remove volumes no container references for a while
+  colima_trim: true      # after cleanup, fstrim the Colima VM so the host gets the space back
   unused_min_age_hours: 48  # idle time before an image or volume is removed (0 = 48)
 ```
 
@@ -134,7 +135,10 @@ enable it only if everything in them can be recreated. The old key
 `unused_min_age_hours`. Images that are tagged and in use are never
 touched. Dry-run lists the dangling IDs and the idle images that would go, and
 removes nothing. A missing `docker` binary or a stopped daemon
-is skipped with a warning, never an error. Networks and stopped
+is skipped with a warning, never an error. With `colima_trim` (default on) and a running Colima VM, `--apply` ends the
+docker phase with `colima ssh -- sudo fstrim -av`: without it the VM disk file
+stays large and the host never sees the space freed inside. It stops nothing; a
+missing or stopped Colima is skipped silently. Networks and stopped
 containers are never touched, and volumes only with `unused_volumes`.
 
 ### Hooks
