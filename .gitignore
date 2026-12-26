@@ -1,3 +1,6 @@
 # Build artifacts
 /thepurge
 /dist
+
+# Worktrees
+/.worktrees/
