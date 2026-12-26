@@ -97,10 +97,7 @@ func parseField(field string, b bounds) (uint64, error) {
 	return mask, nil
 }
 
-func (s Schedule) matches(t time.Time) bool {
-	if s.min&(1<<uint(t.Minute())) == 0 || s.hour&(1<<uint(t.Hour())) == 0 || s.mon&(1<<uint(t.Month())) == 0 {
-		return false
-	}
+func (s Schedule) dayMatches(t time.Time) bool {
 	domOK := s.dom&(1<<uint(t.Day())) != 0
 	dowOK := s.dow&(1<<uint(t.Weekday())) != 0
 	if s.domAny || s.dowAny {
@@ -110,17 +107,26 @@ func (s Schedule) matches(t time.Time) bool {
 }
 
 // Due reports whether a scheduled time t exists with last < t <= now. A zero
-// last means the schedule never ran, which is always due.
+// last means the schedule never ran, which is always due. The search skips
+// whole months, days and hours that cannot match, so any window length is cheap.
 func (s Schedule) Due(last, now time.Time) bool {
 	if last.IsZero() {
 		return true
 	}
 	t := last.Truncate(time.Minute).Add(time.Minute)
-	for limit := 0; !t.After(now) && limit < 600000; limit++ {
-		if s.matches(t) {
+	for guard := 0; !t.After(now) && guard < 1000000; guard++ {
+		switch {
+		case s.mon&(1<<uint(t.Month())) == 0:
+			t = time.Date(t.Year(), t.Month()+1, 1, 0, 0, 0, 0, t.Location())
+		case !s.dayMatches(t):
+			t = time.Date(t.Year(), t.Month(), t.Day()+1, 0, 0, 0, 0, t.Location())
+		case s.hour&(1<<uint(t.Hour())) == 0:
+			t = time.Date(t.Year(), t.Month(), t.Day(), t.Hour()+1, 0, 0, 0, t.Location())
+		case s.min&(1<<uint(t.Minute())) == 0:
+			t = t.Add(time.Minute)
+		default:
 			return true
 		}
-		t = t.Add(time.Minute)
 	}
 	return false
 }
