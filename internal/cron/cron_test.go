@@ -141,3 +141,117 @@ func TestAliasesMatchTheirExpansions(t *testing.T) {
 		})
 	}
 }
+
+func TestDueFindsSlotMoreThanOneYearAfterLast(t *testing.T) {
+	// arrange
+	s := mustParse(t, "0 0 29 2 *")
+
+	// act
+	got := s.Due(at(2026, 1, 1, 0, 0), at(2028, 3, 1, 0, 0))
+
+	// assert
+	if !got {
+		t.Error("Due = false, want true: 2028-02-29 00:00 falls inside the window")
+	}
+}
+
+func TestDueLeapDayWithFourYearWindow(t *testing.T) {
+	// arrange
+	s := mustParse(t, "0 0 29 2 *")
+
+	// act
+	hit := s.Due(at(2024, 3, 1, 0, 0), at(2028, 3, 1, 0, 0))
+	miss := s.Due(at(2024, 3, 1, 0, 0), at(2028, 2, 28, 23, 59))
+
+	// assert
+	if !hit {
+		t.Error("window up to 2028-03-01 must contain 2028-02-29")
+	}
+	if miss {
+		t.Error("window ending 2028-02-28 must not contain a 29 Feb slot")
+	}
+}
+
+func TestDueNeverMatchingScheduleReturnsFalseQuickly(t *testing.T) {
+	// arrange
+	s := mustParse(t, "0 0 31 2 *")
+	done := make(chan bool, 1)
+
+	// act
+	go func() { done <- s.Due(at(2000, 1, 1, 0, 0), at(2100, 1, 1, 0, 0)) }()
+
+	// assert
+	select {
+	case got := <-done:
+		if got {
+			t.Error("Due = true, want false for a schedule that never matches")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Due did not return in 5s")
+	}
+}
+
+func TestDueYearlyWithTenYearWindow(t *testing.T) {
+	// arrange
+	s := mustParse(t, "@yearly")
+
+	// act
+	long := s.Due(at(2016, 1, 1, 0, 0), at(2026, 1, 10, 0, 0))
+	short := s.Due(at(2026, 1, 1, 0, 0), at(2026, 12, 31, 23, 59))
+
+	// assert
+	if !long {
+		t.Error("ten-year window must be due")
+	}
+	if short {
+		t.Error("window after this year's slot and before the next must not be due")
+	}
+}
+
+func TestDueUsesTheLocationOfTheTimes(t *testing.T) {
+	// arrange
+	sp, err := time.LoadLocation("America/Sao_Paulo")
+	if err != nil {
+		t.Skipf("tzdata unavailable: %v", err)
+	}
+	s := mustParse(t, "0 0 * * *")
+	last := time.Date(2026, 1, 10, 22, 0, 0, 0, sp)
+
+	// act
+	before := s.Due(last, time.Date(2026, 1, 10, 23, 59, 0, 0, sp))
+	at0 := s.Due(last, time.Date(2026, 1, 11, 0, 0, 0, 0, sp))
+	utcMidnightOnly := s.Due(last, time.Date(2026, 1, 11, 0, 0, 0, 0, time.UTC))
+
+	// assert
+	if before {
+		t.Error("23:59 local must not be due")
+	}
+	if !at0 {
+		t.Error("00:00 local must be due")
+	}
+	if utcMidnightOnly {
+		t.Error("00:00 UTC is 21:00 local on the 10th, which is before the local midnight slot")
+	}
+}
+
+func TestDueAcrossDaylightSavingFallBackDoesNotLoopOrSkipDays(t *testing.T) {
+	// arrange
+	sp, err := time.LoadLocation("America/Sao_Paulo")
+	if err != nil {
+		t.Skipf("tzdata unavailable: %v", err)
+	}
+	s := mustParse(t, "30 12 * * *")
+	last := time.Date(2019, 2, 16, 13, 0, 0, 0, sp)
+
+	// act
+	before := s.Due(last, time.Date(2019, 2, 17, 12, 29, 0, 0, sp))
+	after := s.Due(last, time.Date(2019, 2, 17, 12, 30, 0, 0, sp))
+
+	// assert
+	if before {
+		t.Error("must not be due before 12:30 on the fall-back day")
+	}
+	if !after {
+		t.Error("must be due at 12:30 on the fall-back day")
+	}
+}
