@@ -106,22 +106,32 @@ func (s Schedule) dayMatches(t time.Time) bool {
 	return domOK || dowOK
 }
 
-// Due reports whether a scheduled time t exists with last < t <= now. A zero
-// last means the schedule never ran, which is always due. The search skips
-// whole months, days and hours that cannot match, so any window length is cheap.
+// wall drops the time zone and keeps the wall-clock fields, so the search runs
+// on a timeline with no daylight-saving jumps.
+func wall(t time.Time) time.Time {
+	return time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), t.Minute(), 0, 0, time.UTC)
+}
+
+// Due reports whether a scheduled wall-clock time t exists with last < t <= now,
+// both read in the zone of last. A zero last means the schedule never ran, which
+// is always due. A slot inside a spring-forward gap fires on the first pass
+// after the jump, and a repeated hour in a fall-back does not fire twice. The
+// search skips whole months, days and hours that cannot match, so any window
+// length is cheap.
 func (s Schedule) Due(last, now time.Time) bool {
 	if last.IsZero() {
 		return true
 	}
-	t := last.Truncate(time.Minute).Add(time.Minute)
-	for guard := 0; !t.After(now) && guard < 1000000; guard++ {
+	t := wall(last).Add(time.Minute)
+	end := wall(now.In(last.Location()))
+	for guard := 0; !t.After(end) && guard < 1000000; guard++ {
 		switch {
 		case s.mon&(1<<uint(t.Month())) == 0:
-			t = advance(t, time.Date(t.Year(), t.Month()+1, 1, 0, 0, 0, 0, t.Location()))
+			t = time.Date(t.Year(), t.Month()+1, 1, 0, 0, 0, 0, time.UTC)
 		case !s.dayMatches(t):
-			t = advance(t, time.Date(t.Year(), t.Month(), t.Day()+1, 0, 0, 0, 0, t.Location()))
+			t = time.Date(t.Year(), t.Month(), t.Day()+1, 0, 0, 0, 0, time.UTC)
 		case s.hour&(1<<uint(t.Hour())) == 0:
-			t = advance(t, time.Date(t.Year(), t.Month(), t.Day(), t.Hour()+1, 0, 0, 0, t.Location()))
+			t = time.Date(t.Year(), t.Month(), t.Day(), t.Hour()+1, 0, 0, 0, time.UTC)
 		case s.min&(1<<uint(t.Minute())) == 0:
 			t = t.Add(time.Minute)
 		default:
@@ -129,14 +139,4 @@ func (s Schedule) Due(last, now time.Time) bool {
 		}
 	}
 	return false
-}
-
-// advance returns next when it moves forward. Around a daylight-saving gap
-// time.Date may return an instant at or before t; then step one minute so the
-// search always makes progress.
-func advance(t, next time.Time) time.Time {
-	if next.After(t) {
-		return next
-	}
-	return t.Add(time.Minute)
 }

@@ -41,6 +41,9 @@ func loadSchedule(path string) map[string]time.Time {
 	if b, err := os.ReadFile(path); err == nil {
 		_ = json.Unmarshal(b, &st)
 	}
+	for k, v := range st {
+		st[k] = v.In(time.Local)
+	}
 	return st
 }
 
