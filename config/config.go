@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"strings"
 
 	"br4zz4/thepurge/internal/cron"
@@ -85,6 +86,9 @@ type Docker struct {
 	// LegacyUnusedImagesMinAgeHours reads the pre-volumes key; Load folds it
 	// into UnusedMinAgeHours.
 	LegacyUnusedImagesMinAgeHours int `yaml:"unused_images_min_age_hours,omitempty"`
+	// ProtectedImages are glob patterns matched against image tags (and IDs);
+	// a matching image is never removed by unused_images.
+	ProtectedImages []string `yaml:"protected_images"`
 }
 
 // ColimaTrimEnabled reports whether the Colima disk trim is on (default on).
@@ -130,6 +134,11 @@ func Validate(c *Config) error {
 			if t.MinAgeDays < 0 {
 				return fmt.Errorf("eviction target %q: min_age_days must not be negative", t.Path)
 			}
+		}
+	}
+	for _, pat := range c.Docker.ProtectedImages {
+		if _, err := path.Match(pat, ""); err != nil {
+			return fmt.Errorf("docker.protected_images: invalid pattern %q", pat)
 		}
 	}
 	if c.Docker.UnusedMinAgeHours < 0 {

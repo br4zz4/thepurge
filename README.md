@@ -318,6 +318,7 @@ docker:
   unused_volumes: false  # opt-in: also remove volumes no container references for a while
   colima_trim: true      # after cleanup, fstrim the Colima VM so the host gets the space back
   unused_min_age_hours: 48  # idle time before an image or volume is removed (0 = 48)
+  protected_images: []   # glob patterns on tags/IDs never removed, e.g. ["postgres:*", "mirofish:*"]
 ```
 
 Once free space is below the threshold, a pass evicts everything eligible

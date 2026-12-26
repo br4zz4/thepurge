@@ -346,7 +346,11 @@ func runDockerPhase(cfg *config.Config, opts EngineOptions, usage *imageUsage) D
 
 	var stale []docker.Image
 	if d.UnusedImages && usage != nil {
-		stale = docker.Stale(usage.images, usage.inUse, usage.lastUse, usage.now, usage.minAge)
+		for _, img := range docker.Stale(usage.images, usage.inUse, usage.lastUse, usage.now, usage.minAge) {
+			if !docker.Protected(img, d.ProtectedImages) {
+				stale = append(stale, img)
+			}
+		}
 	}
 	var staleVols []docker.Volume
 	if d.UnusedVolumes && usage != nil {
