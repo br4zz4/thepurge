@@ -1,6 +1,7 @@
 package eviction
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -9,52 +10,88 @@ import (
 	"br4zz4/thepurge/config"
 )
 
-type dailyEnv struct {
+type schedEnv struct {
 	home   string
 	normal string
+	hourly string
 	daily  string
 	state  string
 	now    time.Time
 }
 
-func newDailyEnv(t *testing.T) *dailyEnv {
+func newSchedEnv(t *testing.T) *schedEnv {
 	t.Helper()
 	home := t.TempDir()
-	for _, d := range []string{"Normal", "Daily"} {
+	for _, d := range []string{"Normal", "Hourly", "Daily"} {
 		if err := os.MkdirAll(filepath.Join(home, d), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
-	return &dailyEnv{
-		home:   home,
-		normal: writeFileIn(t, filepath.Join(home, "Normal"), "f", 100, time.Now()),
-		daily:  writeFileIn(t, filepath.Join(home, "Daily"), "f", 100, time.Now()),
-		state:  filepath.Join(t.TempDir(), "state", "daily.json"),
-		now:    time.Date(2026, 1, 10, 12, 0, 0, 0, time.UTC),
+	e := &schedEnv{
+		home:  home,
+		state: filepath.Join(t.TempDir(), "state", "schedule.json"),
+		now:   time.Date(2026, 1, 10, 12, 30, 0, 0, time.UTC),
 	}
+	e.refill(t)
+	return e
 }
 
-func (e *dailyEnv) cfg(daily bool) *config.Config {
+func (e *schedEnv) refill(t *testing.T) {
+	t.Helper()
+	e.normal = writeFileIn(t, filepath.Join(e.home, "Normal"), "f", 100, time.Now())
+	e.hourly = writeFileIn(t, filepath.Join(e.home, "Hourly"), "f", 100, time.Now())
+	e.daily = writeFileIn(t, filepath.Join(e.home, "Daily"), "f", 100, time.Now())
+}
+
+func (e *schedEnv) cfg(hourly, daily string) *config.Config {
 	return &config.Config{
 		Storage: config.Storage{Volume: "/", ThresholdType: "percent", ThresholdValue: 15, SafetyMarginPercent: 5},
 		EvictionTargets: config.EvictionTargets{
 			SafeCaches: []config.Target{
 				{Path: "~/Normal", Type: "cache"},
-				{Path: "~/Daily", Type: "cache", Daily: daily},
+				{Path: "~/Hourly", Type: "cache", Schedule: hourly},
+				{Path: "~/Daily", Type: "cache", Schedule: daily},
 			},
 		},
 	}
 }
 
-func (e *dailyEnv) opts(apply bool, free int64) EngineOptions {
+func (e *schedEnv) opts(apply bool, free int64) EngineOptions {
 	return EngineOptions{
-		Apply:          apply,
-		HomeDir:        e.home,
-		DiskUsage:      fakeDiskUsage(free, 1000),
-		DailyStatePath: e.state,
-		Now:            func() time.Time { return e.now },
-		Colima:         &fakeTrimmer{},
+		Apply:             apply,
+		HomeDir:           e.home,
+		DiskUsage:         fakeDiskUsage(free, 1000),
+		ScheduleStatePath: e.state,
+		Now:               func() time.Time { return e.now },
+		Colima:            &fakeTrimmer{},
 	}
+}
+
+func (e *schedEnv) seed(t *testing.T, st map[string]time.Time) {
+	t.Helper()
+	b, err := json.Marshal(st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(e.state), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(e.state, b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (e *schedEnv) readState(t *testing.T) map[string]time.Time {
+	t.Helper()
+	b, err := os.ReadFile(e.state)
+	if err != nil {
+		t.Fatalf("state not written: %v", err)
+	}
+	st := map[string]time.Time{}
+	if err := json.Unmarshal(b, &st); err != nil {
+		t.Fatal(err)
+	}
+	return st
 }
 
 func exists(p string) bool {
@@ -62,192 +99,265 @@ func exists(p string) bool {
 	return err == nil
 }
 
-func TestRunDailyOnlyAboveThresholdEvictsOnlyDailyAndRecordsState(t *testing.T) {
+func TestRunScheduledOnlyRunsDueTargetAndRecordsPerTargetState(t *testing.T) {
 	// arrange
-	e := newDailyEnv(t)
+	e := newSchedEnv(t)
+	hourlyLast := e.now.Add(-2 * time.Hour)
+	dailyLast := e.now.Add(-20 * time.Minute)
+	e.seed(t, map[string]time.Time{"~/Hourly": hourlyLast, "~/Daily": dailyLast})
 
 	// act
-	res, err := Run(e.cfg(true), e.opts(true, 500))
+	res, err := Run(e.cfg("@hourly", "@daily"), e.opts(true, 500))
 
 	// assert
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !res.DailyOnly || res.UnderThreshold {
-		t.Errorf("DailyOnly=%v UnderThreshold=%v, want true/false", res.DailyOnly, res.UnderThreshold)
+	if !res.ScheduledOnly || res.UnderThreshold {
+		t.Errorf("ScheduledOnly=%v UnderThreshold=%v, want true/false", res.ScheduledOnly, res.UnderThreshold)
 	}
-	if exists(e.daily) {
-		t.Error("daily file should be deleted")
+	if exists(e.hourly) {
+		t.Error("due target file should be deleted")
 	}
-	if !exists(e.normal) {
-		t.Error("non-daily file must be preserved above threshold")
+	if !exists(e.daily) || !exists(e.normal) {
+		t.Error("non-due and unscheduled files must be preserved above threshold")
 	}
 	if res.FreedBytes != 100 {
 		t.Errorf("FreedBytes = %d, want 100", res.FreedBytes)
 	}
-	if !exists(e.state) {
-		t.Error("daily state should be written on apply")
+	st := e.readState(t)
+	if !st["~/Hourly"].Equal(e.now) {
+		t.Errorf("hourly state = %v, want %v", st["~/Hourly"], e.now)
+	}
+	if !st["~/Daily"].Equal(dailyLast) {
+		t.Errorf("daily state = %v, want unchanged %v", st["~/Daily"], dailyLast)
 	}
 }
 
-func TestRunDailySecondPassWithin24hIsUnderThreshold(t *testing.T) {
+func TestRunScheduledNoTargetDueIsUnderThreshold(t *testing.T) {
 	// arrange
-	e := newDailyEnv(t)
-	if _, err := Run(e.cfg(true), e.opts(true, 500)); err != nil {
-		t.Fatal(err)
-	}
-	p := writeFileIn(t, filepath.Join(e.home, "Daily"), "g", 50, time.Now())
-	e.now = e.now.Add(23 * time.Hour)
+	e := newSchedEnv(t)
+	last := e.now.Add(-20 * time.Minute)
+	e.seed(t, map[string]time.Time{"~/Hourly": last, "~/Daily": last})
 
 	// act
-	res, err := Run(e.cfg(true), e.opts(true, 500))
+	res, err := Run(e.cfg("@hourly", "@daily"), e.opts(true, 500))
 
 	// assert
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !res.UnderThreshold || res.DailyOnly {
-		t.Errorf("UnderThreshold=%v DailyOnly=%v, want true/false", res.UnderThreshold, res.DailyOnly)
+	if !res.UnderThreshold || res.ScheduledOnly {
+		t.Errorf("UnderThreshold=%v ScheduledOnly=%v, want true/false", res.UnderThreshold, res.ScheduledOnly)
 	}
-	if !exists(p) {
-		t.Error("file must be preserved within 24h")
+	if !exists(e.hourly) || !exists(e.daily) || !exists(e.normal) {
+		t.Error("nothing should be deleted")
 	}
 }
 
-func TestRunDailyRunsAgainAfter25h(t *testing.T) {
+func TestRunScheduledNeverRanTargetsAreDueAndRecorded(t *testing.T) {
 	// arrange
-	e := newDailyEnv(t)
-	if _, err := Run(e.cfg(true), e.opts(true, 500)); err != nil {
-		t.Fatal(err)
-	}
-	p := writeFileIn(t, filepath.Join(e.home, "Daily"), "g", 50, time.Now())
-	e.now = e.now.Add(25 * time.Hour)
+	e := newSchedEnv(t)
 
 	// act
-	res, err := Run(e.cfg(true), e.opts(true, 500))
+	res, err := Run(e.cfg("@hourly", "@daily"), e.opts(true, 500))
 
 	// assert
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !res.DailyOnly {
-		t.Error("DailyOnly should be true after 25h")
+	if !res.ScheduledOnly {
+		t.Fatal("expected scheduled-only pass")
 	}
-	if exists(p) {
-		t.Error("daily file should be deleted after 25h")
+	if exists(e.hourly) || exists(e.daily) {
+		t.Error("both never-run targets should be deleted")
+	}
+	if !exists(e.normal) {
+		t.Error("unscheduled file must be preserved")
+	}
+	st := e.readState(t)
+	if !st["~/Hourly"].Equal(e.now) || !st["~/Daily"].Equal(e.now) {
+		t.Errorf("state = %v, want both = %v", st, e.now)
+	}
+	if _, ok := st["~/Normal"]; ok {
+		t.Error("unscheduled target must not be in state")
 	}
 }
 
-func TestRunDailyDryRunDoesNotWriteState(t *testing.T) {
+func TestRunHourlyRunsAgainAfterOneHour(t *testing.T) {
 	// arrange
-	e := newDailyEnv(t)
+	e := newSchedEnv(t)
+	if _, err := Run(e.cfg("@hourly", ""), e.opts(true, 500)); err != nil {
+		t.Fatal(err)
+	}
+	e.refill(t)
+	e.now = e.now.Add(20 * time.Minute)
 
 	// act
-	res, err := Run(e.cfg(true), e.opts(false, 500))
+	soon, err := Run(e.cfg("@hourly", ""), e.opts(true, 500))
 
 	// assert
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !res.DailyOnly {
-		t.Error("dry-run should still plan daily-only")
+	if !soon.UnderThreshold || !exists(e.hourly) {
+		t.Errorf("within the same hour: UnderThreshold=%v, file exists=%v; want true/true", soon.UnderThreshold, exists(e.hourly))
+	}
+
+	// arrange
+	e.now = e.now.Add(40 * time.Minute)
+
+	// act
+	later, err := Run(e.cfg("@hourly", ""), e.opts(true, 500))
+
+	// assert
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !later.ScheduledOnly || exists(e.hourly) {
+		t.Errorf("after 1h: ScheduledOnly=%v, file exists=%v; want true/false", later.ScheduledOnly, exists(e.hourly))
+	}
+}
+
+func TestRunDailyScheduleWaitsForMidnight(t *testing.T) {
+	// arrange
+	e := newSchedEnv(t)
+	if _, err := Run(e.cfg("", "@daily"), e.opts(true, 500)); err != nil {
+		t.Fatal(err)
+	}
+	e.refill(t)
+	e.now = time.Date(2026, 1, 10, 23, 30, 0, 0, time.UTC)
+
+	// act
+	before, err := Run(e.cfg("", "@daily"), e.opts(true, 500))
+
+	// assert
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !before.UnderThreshold {
+		t.Error("before midnight should be UnderThreshold")
+	}
+
+	// arrange
+	e.now = time.Date(2026, 1, 11, 0, 5, 0, 0, time.UTC)
+
+	// act
+	after, err := Run(e.cfg("", "@daily"), e.opts(true, 500))
+
+	// assert
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !after.ScheduledOnly || exists(e.daily) {
+		t.Errorf("after midnight: ScheduledOnly=%v, file exists=%v; want true/false", after.ScheduledOnly, exists(e.daily))
+	}
+}
+
+func TestRunScheduledDryRunDoesNotWriteState(t *testing.T) {
+	// arrange
+	e := newSchedEnv(t)
+
+	// act
+	res, err := Run(e.cfg("@hourly", "@daily"), e.opts(false, 500))
+
+	// assert
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.ScheduledOnly {
+		t.Error("dry-run should still plan the scheduled pass")
 	}
 	if exists(e.state) {
 		t.Error("dry-run must not write state")
 	}
-	if !exists(e.daily) {
+	if !exists(e.hourly) || !exists(e.daily) {
 		t.Error("dry-run must not delete")
 	}
 }
 
-func TestRunDailyBelowThresholdProcessesAllAndRecordsState(t *testing.T) {
+func TestRunScheduledBelowThresholdProcessesAllAndRecordsAllScheduled(t *testing.T) {
 	// arrange
-	e := newDailyEnv(t)
+	e := newSchedEnv(t)
+	last := e.now.Add(-20 * time.Minute)
+	e.seed(t, map[string]time.Time{"~/Hourly": last, "~/Daily": last})
 
 	// act
-	res, err := Run(e.cfg(true), e.opts(true, 90))
+	res, err := Run(e.cfg("@hourly", "@daily"), e.opts(true, 90))
 
 	// assert
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.DailyOnly || res.UnderThreshold {
-		t.Errorf("DailyOnly=%v UnderThreshold=%v, want false/false", res.DailyOnly, res.UnderThreshold)
+	if res.ScheduledOnly || res.UnderThreshold {
+		t.Errorf("ScheduledOnly=%v UnderThreshold=%v, want false/false", res.ScheduledOnly, res.UnderThreshold)
 	}
-	if exists(e.normal) || exists(e.daily) {
-		t.Error("both files should be deleted below threshold")
+	if exists(e.normal) || exists(e.hourly) || exists(e.daily) {
+		t.Error("all files should be deleted below threshold")
 	}
-	if !exists(e.state) {
-		t.Error("state should be written below threshold when a daily target exists")
+	st := e.readState(t)
+	if !st["~/Hourly"].Equal(e.now) || !st["~/Daily"].Equal(e.now) {
+		t.Errorf("state = %v, want both = %v", st, e.now)
 	}
 }
 
-func TestRunDailyIgnoreThresholdRecordsState(t *testing.T) {
+func TestRunScheduledIgnoreThresholdProcessesAllAndRecords(t *testing.T) {
 	// arrange
-	e := newDailyEnv(t)
+	e := newSchedEnv(t)
 	o := e.opts(true, 500)
 	o.IgnoreThreshold = true
 
 	// act
-	res, err := Run(e.cfg(true), o)
+	res, err := Run(e.cfg("@hourly", "@daily"), o)
 
 	// assert
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.DailyOnly {
-		t.Error("IgnoreThreshold should process all, not daily-only")
+	if res.ScheduledOnly {
+		t.Error("IgnoreThreshold should process all, not scheduled-only")
 	}
-	if exists(e.normal) || exists(e.daily) {
-		t.Error("both files should be deleted with IgnoreThreshold")
+	if exists(e.normal) || exists(e.hourly) || exists(e.daily) {
+		t.Error("all files should be deleted with IgnoreThreshold")
 	}
-	if !exists(e.state) {
-		t.Error("state should be written")
+	if len(e.readState(t)) != 2 {
+		t.Error("state should hold both scheduled targets")
 	}
 }
 
-func TestRunWithoutDailyTargetsNothingChanges(t *testing.T) {
+func TestRunWithoutScheduledTargetsNothingChanges(t *testing.T) {
 	// arrange
-	e := newDailyEnv(t)
+	e := newSchedEnv(t)
 
 	// act
-	res, err := Run(e.cfg(false), e.opts(true, 500))
+	above, err := Run(e.cfg("", ""), e.opts(true, 500))
 
 	// assert
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !res.UnderThreshold || res.DailyOnly {
-		t.Errorf("UnderThreshold=%v DailyOnly=%v, want true/false", res.UnderThreshold, res.DailyOnly)
+	if !above.UnderThreshold || above.ScheduledOnly {
+		t.Errorf("UnderThreshold=%v ScheduledOnly=%v, want true/false", above.UnderThreshold, above.ScheduledOnly)
 	}
-	if !exists(e.normal) || !exists(e.daily) {
+	if !exists(e.normal) || !exists(e.hourly) || !exists(e.daily) {
 		t.Error("nothing should be deleted")
 	}
-	if exists(e.state) {
-		t.Error("state must not be written without daily targets")
-	}
-}
-
-func TestRunWithoutDailyTargetsBelowThresholdWritesNoState(t *testing.T) {
-	// arrange
-	e := newDailyEnv(t)
 
 	// act
-	_, err := Run(e.cfg(false), e.opts(true, 90))
-
-	// assert
-	if err != nil {
+	if _, err := Run(e.cfg("", ""), e.opts(true, 90)); err != nil {
 		t.Fatal(err)
 	}
+
+	// assert
 	if exists(e.state) {
-		t.Error("state must not be written without daily targets")
+		t.Error("state must not be written without scheduled targets")
 	}
 }
 
-func TestRunDailyOnlySkipsDockerPhase(t *testing.T) {
+func TestRunScheduledOnlySkipsDockerPhase(t *testing.T) {
 	// arrange
-	e := newDailyEnv(t)
-	cfg := e.cfg(true)
+	e := newSchedEnv(t)
+	cfg := e.cfg("@hourly", "")
 	cfg.Docker = config.Docker{Enabled: true, DanglingImages: true, BuilderCache: true}
 	fd := newFakeDocker()
 	o := e.opts(true, 500)
@@ -260,10 +370,49 @@ func TestRunDailyOnlySkipsDockerPhase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !res.DailyOnly {
-		t.Fatal("expected daily-only pass")
+	if !res.ScheduledOnly {
+		t.Fatal("expected scheduled-only pass")
 	}
 	if len(fd.pruned) != 0 || fd.probed != 0 {
-		t.Errorf("docker must not run in daily-only; pruned=%v probed=%d", fd.pruned, fd.probed)
+		t.Errorf("docker must not run in scheduled-only; pruned=%v probed=%d", fd.pruned, fd.probed)
+	}
+}
+
+func TestRunScheduledGlobTargetUsesConfiguredPathAsStateKey(t *testing.T) {
+	// arrange
+	e := newSchedEnv(t)
+	var files []string
+	for _, n := range []string{"a", "b"} {
+		d := filepath.Join(e.home, "G", n)
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		files = append(files, writeFileIn(t, d, "f", 10, time.Now()))
+	}
+	cfg := &config.Config{
+		Storage: config.Storage{Volume: "/", ThresholdType: "percent", ThresholdValue: 15, SafetyMarginPercent: 5},
+		EvictionTargets: config.EvictionTargets{
+			SafeCaches: []config.Target{{Path: "~/G/*", Type: "cache", Schedule: "@hourly"}},
+		},
+	}
+
+	// act
+	res, err := Run(cfg, e.opts(true, 500))
+
+	// assert
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.ScheduledOnly {
+		t.Fatal("expected scheduled-only pass")
+	}
+	for _, f := range files {
+		if exists(f) {
+			t.Errorf("%s should be deleted", f)
+		}
+	}
+	st := e.readState(t)
+	if len(st) != 1 || !st["~/G/*"].Equal(e.now) {
+		t.Errorf("state = %v, want single key ~/G/*", st)
 	}
 }

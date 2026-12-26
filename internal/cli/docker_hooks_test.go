@@ -900,18 +900,18 @@ func TestRunEvictionDockerDryRunPrintsUnusedImages(t *testing.T) {
 	}
 }
 
-func dailyCfg(e evictionEnv, h config.Hooks) *config.Config {
+func scheduledCfg(e evictionEnv, h config.Hooks) *config.Config {
 	cfg := e.cfg(h, config.Docker{})
-	cfg.EvictionTargets.SafeCaches[0].Daily = true
+	cfg.EvictionTargets.SafeCaches[0].Schedule = "@hourly"
 	return cfg
 }
 
-func TestRunEvictionDailyOnlyPrintsMessage(t *testing.T) {
+func TestRunEvictionScheduledOnlyPrintsMessage(t *testing.T) {
 	// arrange
 	e := newEvictionEnv(t)
-	cfg := dailyCfg(e, config.Hooks{})
+	cfg := scheduledCfg(e, config.Hooks{})
 	opts := e.opts(true, 500, nil)
-	opts.DailyStatePath = filepath.Join(t.TempDir(), "daily.json")
+	opts.ScheduleStatePath = filepath.Join(t.TempDir(), "schedule.json")
 	var out bytes.Buffer
 
 	// act
@@ -921,23 +921,23 @@ func TestRunEvictionDailyOnlyPrintsMessage(t *testing.T) {
 	if err != nil || code != 0 {
 		t.Fatalf("runEviction = %d, %v", code, err)
 	}
-	if !strings.Contains(out.String(), "above threshold — daily targets only") {
-		t.Errorf("missing daily-only message; out:\n%s", out.String())
+	if !strings.Contains(out.String(), "above threshold — scheduled targets only") {
+		t.Errorf("missing scheduled-only message; out:\n%s", out.String())
 	}
 	if e.fileExists() {
-		t.Error("daily file should be deleted")
+		t.Error("scheduled file should be deleted")
 	}
 }
 
-func TestRunEvictionDailyOnlyFreeingNothingDoesNotFireOnFailure(t *testing.T) {
+func TestRunEvictionScheduledOnlyFreeingNothingDoesNotFireOnFailure(t *testing.T) {
 	// arrange
 	e := newEvictionEnv(t)
 	if err := os.Remove(e.target); err != nil {
 		t.Fatal(err)
 	}
-	cfg := dailyCfg(e, config.Hooks{OnFailure: []config.Hook{e.record("fail")}})
+	cfg := scheduledCfg(e, config.Hooks{OnFailure: []config.Hook{e.record("fail")}})
 	opts := e.opts(true, 500, nil)
-	opts.DailyStatePath = filepath.Join(t.TempDir(), "daily.json")
+	opts.ScheduleStatePath = filepath.Join(t.TempDir(), "schedule.json")
 	var out bytes.Buffer
 
 	// act
@@ -948,6 +948,6 @@ func TestRunEvictionDailyOnlyFreeingNothingDoesNotFireOnFailure(t *testing.T) {
 		t.Fatalf("runEviction = %d, %v", code, err)
 	}
 	if got := e.lines(t); len(got) != 0 {
-		t.Errorf("on_failure must not fire on daily-only; log = %v", got)
+		t.Errorf("on_failure must not fire on scheduled-only; log = %v", got)
 	}
 }

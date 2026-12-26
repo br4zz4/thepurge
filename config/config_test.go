@@ -137,7 +137,7 @@ func TestValidateRejectsNegativeTargetMinAgeDays(t *testing.T) {
 func TestValidateAcceptsZeroAndPositiveTargetMinAgeDays(t *testing.T) {
 	// arrange
 	cfg := &Config{EvictionTargets: EvictionTargets{
-		SafeCaches: []Target{{Path: "~/a", MinAgeDays: 0}, {Path: "~/b", MinAgeDays: 3, Daily: true}},
+		SafeCaches: []Target{{Path: "~/a", MinAgeDays: 0}, {Path: "~/b", MinAgeDays: 3, Schedule: "@daily"}},
 	}}
 
 	// act
@@ -146,5 +146,37 @@ func TestValidateAcceptsZeroAndPositiveTargetMinAgeDays(t *testing.T) {
 	// assert
 	if err != nil {
 		t.Errorf("Validate() = %v, want nil", err)
+	}
+}
+
+func TestValidateRejectsInvalidTargetSchedule(t *testing.T) {
+	for _, spec := range []string{"nope", "* * * *", "61 * * * *", "* 24 * * *", "@sometimes", "*/0 * * * *"} {
+		t.Run(spec, func(t *testing.T) {
+			// arrange
+			cfg := &Config{EvictionTargets: EvictionTargets{SafeCaches: []Target{{Path: "~/x", Schedule: spec}}}}
+
+			// act
+			err := Validate(cfg)
+
+			// assert
+			if err == nil || !strings.Contains(err.Error(), "~/x") {
+				t.Errorf("Validate(%q) = %v, want error naming the target", spec, err)
+			}
+		})
+	}
+}
+
+func TestValidateAcceptsValidTargetSchedules(t *testing.T) {
+	for _, spec := range []string{"", "@hourly", "@daily", "*/15 2-4 * * 1-5", "0 3 1,15 * *"} {
+		// arrange
+		cfg := &Config{EvictionTargets: EvictionTargets{Logs: []Target{{Path: "~/x", Schedule: spec}}}}
+
+		// act
+		err := Validate(cfg)
+
+		// assert
+		if err != nil {
+			t.Errorf("Validate(%q) = %v, want nil", spec, err)
+		}
 	}
 }

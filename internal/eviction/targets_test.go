@@ -202,7 +202,7 @@ func TestExpandGlobsMultipleMatches(t *testing.T) {
 	// arrange
 	root := t.TempDir()
 	mkdirs(t, filepath.Join(root, "wt", "a", "cache"), filepath.Join(root, "wt", "b", "cache"))
-	tgt := config.Target{Path: filepath.Join(root, "wt", "*", "cache"), Type: "cache", MinAgeDays: 3, Daily: true}
+	tgt := config.Target{Path: filepath.Join(root, "wt", "*", "cache"), Type: "cache", MinAgeDays: 3, Schedule: "@daily"}
 
 	// act
 	got := expandGlobs(tgt, "/unused")
@@ -215,7 +215,7 @@ func TestExpandGlobsMultipleMatches(t *testing.T) {
 		if want := filepath.Join(root, "wt", name, "cache"); got[i].Path != want {
 			t.Errorf("got[%d].Path = %q, want %q", i, got[i].Path, want)
 		}
-		if got[i].MinAgeDays != 3 || !got[i].Daily || got[i].Type != "cache" {
+		if got[i].MinAgeDays != 3 || got[i].Schedule != "@daily" || got[i].Type != "cache" {
 			t.Errorf("got[%d] lost fields: %+v", i, got[i])
 		}
 	}
@@ -269,7 +269,7 @@ func TestResolveTargetsGlobYieldsItemPerMatchWithFields(t *testing.T) {
 	home := t.TempDir()
 	mkdirs(t, filepath.Join(home, "w", "a"), filepath.Join(home, "w", "b"))
 	cfg := &config.Config{EvictionTargets: config.EvictionTargets{
-		SafeCaches: []config.Target{{Path: "~/w/*", Type: "cache", MinAgeDays: 2, Daily: true}},
+		SafeCaches: []config.Target{{Path: "~/w/*", Type: "cache", MinAgeDays: 2, Schedule: "@daily"}},
 	}}
 
 	// act
@@ -283,8 +283,8 @@ func TestResolveTargetsGlobYieldsItemPerMatchWithFields(t *testing.T) {
 		t.Fatalf("got %d items, want 2", len(items))
 	}
 	for _, it := range items {
-		if it.MinAgeDays != 2 || !it.Daily {
-			t.Errorf("item %q: MinAgeDays=%d Daily=%v", it.Path, it.MinAgeDays, it.Daily)
+		if it.MinAgeDays != 2 || it.Schedule != "@daily" || it.ScheduleKey != "~/w/*" {
+			t.Errorf("item %q: MinAgeDays=%d Schedule=%q Key=%q", it.Path, it.MinAgeDays, it.Schedule, it.ScheduleKey)
 		}
 	}
 }
