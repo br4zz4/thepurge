@@ -255,3 +255,124 @@ func TestDueAcrossDaylightSavingFallBackDoesNotLoopOrSkipDays(t *testing.T) {
 		t.Error("must be due at 12:30 on the fall-back day")
 	}
 }
+
+func loadZone(t *testing.T, name string) *time.Location {
+	t.Helper()
+	loc, err := time.LoadLocation(name)
+	if err != nil {
+		t.Skipf("tzdata unavailable: %v", err)
+	}
+	return loc
+}
+
+func TestDueAcrossDaylightSavingSpringForward(t *testing.T) {
+	// arrange
+	sp := loadZone(t, "America/Sao_Paulo")
+	last := time.Date(2018, 11, 3, 23, 30, 0, 0, sp)
+	hourly := mustParse(t, "@hourly")
+	oneAM := mustParse(t, "0 1 * * *")
+	tenPM := mustParse(t, "0 22 * * *")
+
+	// act
+	gotHourly := hourly.Due(last, time.Date(2018, 11, 4, 1, 0, 0, 0, sp))
+	gotOneAM := oneAM.Due(last, time.Date(2018, 11, 4, 1, 0, 0, 0, sp))
+	gotTenPM := tenPM.Due(last, time.Date(2018, 11, 4, 21, 59, 0, 0, sp))
+	gotTenPMLater := tenPM.Due(last, time.Date(2018, 11, 4, 22, 0, 0, 0, sp))
+
+	// assert
+	if !gotHourly {
+		t.Error("hourly must be due once 01:00 (first local hour after the gap) is reached")
+	}
+	if !gotOneAM {
+		t.Error("01:00 slot must be due on the DST gap day")
+	}
+	if gotTenPM {
+		t.Error("22:00 slot must not be due at 21:59")
+	}
+	if !gotTenPMLater {
+		t.Error("22:00 slot must be due at 22:00")
+	}
+}
+
+func TestDueAcrossSpringForwardGapInNewYork(t *testing.T) {
+	// arrange
+	ny := loadZone(t, "America/New_York")
+	s := mustParse(t, "0 12 * * *")
+	last := time.Date(2026, 3, 8, 0, 30, 0, 0, ny)
+
+	// act
+	before := s.Due(last, time.Date(2026, 3, 8, 11, 59, 0, 0, ny))
+	after := s.Due(last, time.Date(2026, 3, 8, 12, 0, 0, 0, ny))
+
+	// assert
+	if before {
+		t.Error("must not be due before 12:00 on the gap day")
+	}
+	if !after {
+		t.Error("must be due at 12:00 on the gap day")
+	}
+}
+
+func TestDueMidnightSchedulesAroundMidnightGapInSaoPaulo(t *testing.T) {
+	// arrange
+	sp := loadZone(t, "America/Sao_Paulo")
+	for _, spec := range []string{"@daily", "0 0 * * *"} {
+		t.Run(spec, func(t *testing.T) {
+			// arrange
+			s := mustParse(t, spec)
+
+			// act
+			nextDay := s.Due(time.Date(2018, 11, 4, 12, 0, 0, 0, sp), time.Date(2018, 11, 5, 0, 0, 0, 0, sp))
+			sameDay := s.Due(time.Date(2018, 11, 5, 0, 0, 0, 0, sp), time.Date(2018, 11, 5, 23, 59, 0, 0, sp))
+
+			// assert
+			if !nextDay {
+				t.Error("midnight of 2018-11-05 must be due")
+			}
+			if sameDay {
+				t.Error("no slot between 2018-11-05 00:00 (excluded) and 23:59")
+			}
+		})
+	}
+}
+
+func TestDueGapHourScheduleInNewYork(t *testing.T) {
+	// arrange
+	ny := loadZone(t, "America/New_York")
+	s := mustParse(t, "30 2 * * *")
+	last := time.Date(2026, 3, 7, 12, 0, 0, 0, ny)
+
+	// act
+	onDayBefore := s.Due(last, time.Date(2026, 3, 8, 1, 59, 0, 0, ny))
+	nextDay := s.Due(last, time.Date(2026, 3, 9, 2, 30, 0, 0, ny))
+	afterGapDay := s.Due(time.Date(2026, 3, 8, 12, 0, 0, 0, ny), time.Date(2026, 3, 9, 2, 29, 0, 0, ny))
+
+	// assert
+	if onDayBefore {
+		t.Error("no slot before the gap on 2026-03-08")
+	}
+	if !nextDay {
+		t.Error("slot of 2026-03-09 02:30 must be due")
+	}
+	if afterGapDay {
+		t.Error("window 03-08 12:00..03-09 02:29 has no 02:30 slot")
+	}
+}
+
+func TestDueDaylightSavingSearchIsFast(t *testing.T) {
+	// arrange
+	sp := loadZone(t, "America/Sao_Paulo")
+	ny := loadZone(t, "America/New_York")
+	start := time.Now()
+
+	// act
+	mustParse(t, "@daily").Due(time.Date(2018, 11, 3, 12, 0, 0, 0, sp), time.Date(2018, 11, 4, 12, 0, 0, 0, sp))
+	mustParse(t, "30 2 * * *").Due(time.Date(2026, 3, 7, 12, 0, 0, 0, ny), time.Date(2026, 3, 9, 2, 29, 0, 0, ny))
+	mustParse(t, "0 0 31 2 *").Due(time.Date(2000, 1, 1, 0, 0, 0, 0, ny), time.Date(2100, 1, 1, 0, 0, 0, 0, ny))
+	elapsed := time.Since(start)
+
+	// assert
+	if elapsed > 2*time.Second {
+		t.Errorf("DST searches took %v, want < 2s", elapsed)
+	}
+}
