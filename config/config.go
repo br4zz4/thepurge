@@ -6,6 +6,8 @@ import (
 	"os"
 	"strings"
 
+	"br4zz4/thepurge/internal/cron"
+
 	"gopkg.in/yaml.v3"
 )
 
@@ -49,9 +51,10 @@ type Target struct {
 	BundleID   string   `yaml:"bundle_id"`
 	// MinAgeDays overrides retention.min_age_days for this target (0 = global).
 	MinAgeDays int `yaml:"min_age_days"`
-	// Daily makes the target evict once every 24h on `run --apply`, even when
-	// free space is above the threshold. Path may contain * ? [ globs.
-	Daily bool `yaml:"daily"`
+	// Schedule makes the target evict on a cron schedule ("m h dom mon dow" or
+	// @hourly, @daily, @weekly, @monthly, @yearly) on `run`, even when free
+	// space is above the threshold. Path may contain * ? [ globs.
+	Schedule string `yaml:"schedule"`
 }
 
 type EvictionTargets struct {
@@ -119,6 +122,11 @@ type Config struct {
 func Validate(c *Config) error {
 	for _, list := range [][]Target{c.EvictionTargets.SafeCaches, c.EvictionTargets.Logs, c.EvictionTargets.VolatileApps} {
 		for _, t := range list {
+			if t.Schedule != "" {
+				if _, err := cron.Parse(t.Schedule); err != nil {
+					return fmt.Errorf("eviction target %q: %w", t.Path, err)
+				}
+			}
 			if t.MinAgeDays < 0 {
 				return fmt.Errorf("eviction target %q: min_age_days must not be negative", t.Path)
 			}

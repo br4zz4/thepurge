@@ -24,7 +24,8 @@ type Item struct {
 	ProcessNames   []string // alternative process names for running-apps check
 	RespectRunning bool     // if true, skip when the app is running (default: true for volatile)
 	MinAgeDays     int      // per-target override of the global min age (0 = global)
-	Daily          bool     // evicted once a day regardless of the threshold
+	Schedule       string   // cron schedule: evicted when due, regardless of the threshold
+	ScheduleKey    string   // identifies the configured target in the schedule state
 }
 
 // ResolveTargets converts the config’s eviction targets into concrete on-disk
@@ -36,12 +37,12 @@ func ResolveTargets(cfg *config.Config, homeDir string) ([]Item, error) {
 
 	for _, t := range cfg.EvictionTargets.SafeCaches {
 		for _, tt := range expandGlobs(t, homeDir) {
-			items = append(items, tagItems(resolveSubfolders(tt, homeDir, tt.Type, false), tt)...)
+			items = append(items, tagItems(resolveSubfolders(tt, homeDir, tt.Type, false), tt, t.Path)...)
 		}
 	}
 	for _, t := range cfg.EvictionTargets.Logs {
 		for _, tt := range expandGlobs(t, homeDir) {
-			items = append(items, tagItems(resolveSubfolders(tt, homeDir, tt.Type, false), tt)...)
+			items = append(items, tagItems(resolveSubfolders(tt, homeDir, tt.Type, false), tt, t.Path)...)
 		}
 	}
 	for _, t := range cfg.EvictionTargets.VolatileApps {
@@ -53,7 +54,7 @@ func ResolveTargets(cfg *config.Config, homeDir string) ([]Item, error) {
 			// Gather process names: derive from path basename and append any
 			// explicit ProcessNames from the target (future config field).
 			processNames := processNamesFromTarget(tt)
-			items = append(items, tagItems(resolveSubfoldersWithProcess(tt, homeDir, typ, tt.BundleID, processNames), tt)...)
+			items = append(items, tagItems(resolveSubfoldersWithProcess(tt, homeDir, typ, tt.BundleID, processNames), tt, t.Path)...)
 		}
 	}
 	for _, p := range cfg.EvictionTargets.EnabledOrphanApps {
@@ -93,10 +94,11 @@ func expandGlobs(t config.Target, homeDir string) []config.Target {
 }
 
 // tagItems copies the target's scheduling fields onto its resolved items.
-func tagItems(items []Item, t config.Target) []Item {
+func tagItems(items []Item, t config.Target, key string) []Item {
 	for i := range items {
 		items[i].MinAgeDays = t.MinAgeDays
-		items[i].Daily = t.Daily
+		items[i].Schedule = t.Schedule
+		items[i].ScheduleKey = key
 	}
 	return items
 }

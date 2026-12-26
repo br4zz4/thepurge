@@ -67,7 +67,7 @@ func runEviction(cfg *config.Config, opts eviction.EngineOptions, out io.Writer)
 
 	renderEviction(cfg, opts, res, out, log)
 
-	if opts.Apply && !res.UnderThreshold && !res.DailyOnly && res.FreedBytes+res.Docker.FreedBytes == 0 {
+	if opts.Apply && !res.UnderThreshold && !res.ScheduledOnly && res.FreedBytes+res.Docker.FreedBytes == 0 {
 		h.run("on_failure", cfg.Hooks.OnFailure)
 	}
 	h.post()
@@ -83,8 +83,8 @@ func renderEviction(cfg *config.Config, opts eviction.EngineOptions, res evictio
 		return
 	}
 
-	if res.DailyOnly {
-		fmt.Fprintln(out, "above threshold — daily targets only")
+	if res.ScheduledOnly {
+		fmt.Fprintln(out, "above threshold — scheduled targets only")
 	}
 
 	for _, s := range res.AppSkipped {

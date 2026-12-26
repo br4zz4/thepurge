@@ -105,14 +105,19 @@ cleaner has no business reading them, and touching them makes macOS prompt for
 access it re-prompts on every new binary. `Desktop`, `Documents` and `Downloads`
 are not skipped — pointing a target there is an explicit choice.
 
-### Per-target age and daily targets
+### Per-target age, globs and schedules
 
 A target may set its own `min_age_days` (overrides `retention.min_age_days`),
 use `*`/`?`/`[` globs in `path` (one match per directory, e.g. every git
-worktree), and set `daily: true` to be evicted once every 24h on
-`run --apply` even when free space is above the threshold. Below the threshold
-all targets run as usual. The last daily run is kept in
-`~/.local/state/thepurge/daily.json`.
+worktree), and set `schedule` to be evicted on a cron schedule even when free
+space is above the threshold. `schedule` is a 5-field cron expression
+(`m h dom mon dow`, with lists, ranges and `/step`) or an alias: `@hourly`,
+`@daily`, `@weekly`, `@monthly`, `@yearly`. A scheduled target runs on the next
+`run` after its time has passed (the service wakes every
+`check_interval_minutes`), so a pass missed while the machine slept still
+happens. Below the threshold every target runs as usual. Passes that only run
+scheduled targets skip the docker phase. The last run of each target is kept in
+`~/.local/state/thepurge/schedule.json`.
 
 ```yaml
 eviction_targets:
@@ -120,7 +125,7 @@ eviction_targets:
     - path: ~/work/app/.worktrees/*/code/tmp/cache
       type: cache
       min_age_days: 1
-      daily: true
+      schedule: "0 4 * * *"   # or @daily
 ```
 
 ### Docker cleanup
