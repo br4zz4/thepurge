@@ -117,11 +117,11 @@ func (s Schedule) Due(last, now time.Time) bool {
 	for guard := 0; !t.After(now) && guard < 1000000; guard++ {
 		switch {
 		case s.mon&(1<<uint(t.Month())) == 0:
-			t = time.Date(t.Year(), t.Month()+1, 1, 0, 0, 0, 0, t.Location())
+			t = advance(t, time.Date(t.Year(), t.Month()+1, 1, 0, 0, 0, 0, t.Location()))
 		case !s.dayMatches(t):
-			t = time.Date(t.Year(), t.Month(), t.Day()+1, 0, 0, 0, 0, t.Location())
+			t = advance(t, time.Date(t.Year(), t.Month(), t.Day()+1, 0, 0, 0, 0, t.Location()))
 		case s.hour&(1<<uint(t.Hour())) == 0:
-			t = time.Date(t.Year(), t.Month(), t.Day(), t.Hour()+1, 0, 0, 0, t.Location())
+			t = advance(t, time.Date(t.Year(), t.Month(), t.Day(), t.Hour()+1, 0, 0, 0, t.Location()))
 		case s.min&(1<<uint(t.Minute())) == 0:
 			t = t.Add(time.Minute)
 		default:
@@ -129,4 +129,14 @@ func (s Schedule) Due(last, now time.Time) bool {
 		}
 	}
 	return false
+}
+
+// advance returns next when it moves forward. Around a daylight-saving gap
+// time.Date may return an instant at or before t; then step one minute so the
+// search always makes progress.
+func advance(t, next time.Time) time.Time {
+	if next.After(t) {
+		return next
+	}
+	return t.Add(time.Minute)
 }
