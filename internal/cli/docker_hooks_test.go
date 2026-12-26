@@ -899,3 +899,55 @@ func TestRunEvictionDockerDryRunPrintsUnusedImages(t *testing.T) {
 		t.Errorf("dry-run must not remove; removed = %v", sd.removed)
 	}
 }
+
+func scheduledCfg(e evictionEnv, h config.Hooks) *config.Config {
+	cfg := e.cfg(h, config.Docker{})
+	cfg.EvictionTargets.SafeCaches[0].Schedule = "@hourly"
+	return cfg
+}
+
+func TestRunEvictionScheduledOnlyPrintsMessage(t *testing.T) {
+	// arrange
+	e := newEvictionEnv(t)
+	cfg := scheduledCfg(e, config.Hooks{})
+	opts := e.opts(true, 500, nil)
+	opts.ScheduleStatePath = filepath.Join(t.TempDir(), "schedule.json")
+	var out bytes.Buffer
+
+	// act
+	code, err := runEviction(cfg, opts, &out)
+
+	// assert
+	if err != nil || code != 0 {
+		t.Fatalf("runEviction = %d, %v", code, err)
+	}
+	if !strings.Contains(out.String(), "above threshold — scheduled targets only") {
+		t.Errorf("missing scheduled-only message; out:\n%s", out.String())
+	}
+	if e.fileExists() {
+		t.Error("scheduled file should be deleted")
+	}
+}
+
+func TestRunEvictionScheduledOnlyFreeingNothingDoesNotFireOnFailure(t *testing.T) {
+	// arrange
+	e := newEvictionEnv(t)
+	if err := os.Remove(e.target); err != nil {
+		t.Fatal(err)
+	}
+	cfg := scheduledCfg(e, config.Hooks{OnFailure: []config.Hook{e.record("fail")}})
+	opts := e.opts(true, 500, nil)
+	opts.ScheduleStatePath = filepath.Join(t.TempDir(), "schedule.json")
+	var out bytes.Buffer
+
+	// act
+	code, err := runEviction(cfg, opts, &out)
+
+	// assert
+	if err != nil || code != 0 {
+		t.Fatalf("runEviction = %d, %v", code, err)
+	}
+	if got := e.lines(t); len(got) != 0 {
+		t.Errorf("on_failure must not fire on scheduled-only; log = %v", got)
+	}
+}

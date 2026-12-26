@@ -42,6 +42,10 @@ func ScanTargets(items []Item, minAgeDays int) ([]Candidate, error) {
 	}
 
 	for _, it := range items {
+		itemCutoff := cutoff
+		if it.MinAgeDays > 0 {
+			itemCutoff = time.Now().AddDate(0, 0, -it.MinAgeDays)
+		}
 		roots := []string{it.Path}
 		roots = append(roots, it.Subfolders...)
 
@@ -63,7 +67,7 @@ func ScanTargets(items []Item, minAgeDays int) ([]Candidate, error) {
 				if ierr != nil || !info.Mode().IsRegular() {
 					return nil
 				}
-				if !cutoff.IsZero() && info.ModTime().After(cutoff) {
+				if !itemCutoff.IsZero() && info.ModTime().After(itemCutoff) {
 					return nil
 				}
 				cands = append(cands, Candidate{

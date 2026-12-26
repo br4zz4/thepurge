@@ -136,3 +136,27 @@ func TestScanSkipsEmptyDirs(t *testing.T) {
 		t.Errorf("got %d candidates, want 0 for empty dir", len(cands))
 	}
 }
+
+func TestScanUsesPerItemMinAgeOverGlobal(t *testing.T) {
+	// arrange
+	over := t.TempDir()
+	plain := t.TempDir()
+	twoDays := time.Now().Add(-48 * time.Hour)
+	pOver := writeFileIn(t, over, "f", 10, twoDays)
+	writeFileIn(t, plain, "f", 10, twoDays)
+	items := []Item{
+		{Path: over, Type: "cache", MinAgeDays: 1},
+		{Path: plain, Type: "cache"},
+	}
+
+	// act
+	cands, err := ScanTargets(items, 7)
+
+	// assert
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cands) != 1 || cands[0].Path != pOver {
+		t.Fatalf("candidates = %+v, want only %s", cands, pOver)
+	}
+}

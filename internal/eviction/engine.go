@@ -16,20 +16,21 @@ import (
 // EngineOptions controls one eviction pass. All fields are optional; the zero
 // value selects safe defaults (dry-run, real disk usage, user home).
 type EngineOptions struct {
-	Apply            bool                                           // when true, delete for real (default dry-run).
-	HomeDir          string                                         // base for "~" expansion (default: os.UserHomeDir).
-	DiskUsage        func(path string) (int64, int64, error)        // free, total (default: fsutil.DiskUsage).
-	MaxBytes         int64                                          // cap bytes freed per pass (default: cfg.Storage.MaxBytesPerRun).
-	MinAgeDays       int                                            // prioritization floor (default: cfg.Retention.MinAgeDays).
-	Force            bool                                           // when true, ignore running-apps protection (default: false).
-	IsProcessRunning func(bundleID string, processName string) bool // app-running check (default: fsutil.IsProcessRunning).
-	IsAppInstalled   func(appPath string) (bool, string)            // app installation check for orphan detection (default: checkApplications).
-	ExcludePaths     []string                                       // paths never to delete (e.g. the app own log).
-	IgnoreThreshold  bool
-	DockerStatePath  string           // where image last-use times are kept (default: ~/.local/state/thepurge/docker-images.json).
-	Now              func() time.Time // clock (default: time.Now).
-	Docker           docker.Ops       // docker cleanup backend (default: real docker CLI).
-	Colima           docker.Trimmer   // VM disk trim after the docker phase (default: real colima CLI).
+	Apply             bool                                           // when true, delete for real (default dry-run).
+	HomeDir           string                                         // base for "~" expansion (default: os.UserHomeDir).
+	DiskUsage         func(path string) (int64, int64, error)        // free, total (default: fsutil.DiskUsage).
+	MaxBytes          int64                                          // cap bytes freed per pass (default: cfg.Storage.MaxBytesPerRun).
+	MinAgeDays        int                                            // prioritization floor (default: cfg.Retention.MinAgeDays).
+	Force             bool                                           // when true, ignore running-apps protection (default: false).
+	IsProcessRunning  func(bundleID string, processName string) bool // app-running check (default: fsutil.IsProcessRunning).
+	IsAppInstalled    func(appPath string) (bool, string)            // app installation check for orphan detection (default: checkApplications).
+	ExcludePaths      []string                                       // paths never to delete (e.g. the app own log).
+	IgnoreThreshold   bool
+	ScheduleStatePath string           // where the last run of scheduled targets is kept (default: ~/.local/state/thepurge/schedule.json).
+	DockerStatePath   string           // where image last-use times are kept (default: ~/.local/state/thepurge/docker-images.json).
+	Now               func() time.Time // clock (default: time.Now).
+	Docker            docker.Ops       // docker cleanup backend (default: real docker CLI).
+	Colima            docker.Trimmer   // VM disk trim after the docker phase (default: real colima CLI).
 }
 
 // RunResult reports what one eviction pass did (or would do).
@@ -40,6 +41,7 @@ type RunResult struct {
 	Skipped        []string
 	AppSkipped     []string // paths skipped because the owning app was running.
 	Docker         DockerResult
+	ScheduledOnly  bool // free space was fine; only scheduled targets that were due ran.
 }
 
 // Run performs one eviction pass: it measures free space and, when below
@@ -72,14 +74,30 @@ func Run(cfg *config.Config, opts EngineOptions) (RunResult, error) {
 		return res, err
 	}
 	usage := observeImages(cfg, opts, home)
+	var due map[string]bool
+	scheduledOnly := false
 	if free >= threshold && !opts.IgnoreThreshold {
-		res.UnderThreshold = true
-		return res, nil
+		due = dueSchedules(cfg, opts, home)
+		if len(due) == 0 {
+			res.UnderThreshold = true
+			return res, nil
+		}
+		scheduledOnly = true
+		res.ScheduledOnly = true
 	}
 
 	items, err := ResolveTargets(cfg, home)
 	if err != nil {
 		return res, err
+	}
+	if scheduledOnly {
+		scheduled := items[:0]
+		for _, it := range items {
+			if it.Schedule != "" && due[it.ScheduleKey] {
+				scheduled = append(scheduled, it)
+			}
+		}
+		items = scheduled
 	}
 
 	// Filter out items whose apps are running (unless Force).
@@ -183,7 +201,16 @@ func Run(cfg *config.Config, opts EngineOptions) (RunResult, error) {
 	res.FreedBytes = del.FreedBytes
 	res.Skipped = append(res.Skipped, del.Skipped...)
 
-	res.Docker = runDockerPhase(cfg, opts, usage)
+	if !scheduledOnly {
+		res.Docker = runDockerPhase(cfg, opts, usage)
+	}
+	if opts.Apply {
+		if scheduledOnly {
+			markSchedules(opts, home, due)
+		} else {
+			markSchedules(opts, home, allScheduledKeys(cfg))
+		}
+	}
 	return res, nil
 }
 

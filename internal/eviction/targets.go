@@ -23,6 +23,9 @@ type Item struct {
 	BundleID       string   // bundle identifier for running-apps check
 	ProcessNames   []string // alternative process names for running-apps check
 	RespectRunning bool     // if true, skip when the app is running (default: true for volatile)
+	MinAgeDays     int      // per-target override of the global min age (0 = global)
+	Schedule       string   // cron schedule: evicted when due, regardless of the threshold
+	ScheduleKey    string   // identifies the configured target in the schedule state
 }
 
 // ResolveTargets converts the config’s eviction targets into concrete on-disk
@@ -33,20 +36,26 @@ func ResolveTargets(cfg *config.Config, homeDir string) ([]Item, error) {
 	var items []Item
 
 	for _, t := range cfg.EvictionTargets.SafeCaches {
-		items = append(items, resolveSubfolders(t, homeDir, t.Type, false)...)
+		for _, tt := range expandGlobs(t, homeDir) {
+			items = append(items, tagItems(resolveSubfolders(tt, homeDir, tt.Type, false), tt, t.Path)...)
+		}
 	}
 	for _, t := range cfg.EvictionTargets.Logs {
-		items = append(items, resolveSubfolders(t, homeDir, t.Type, false)...)
+		for _, tt := range expandGlobs(t, homeDir) {
+			items = append(items, tagItems(resolveSubfolders(tt, homeDir, tt.Type, false), tt, t.Path)...)
+		}
 	}
 	for _, t := range cfg.EvictionTargets.VolatileApps {
 		typ := t.Type
 		if typ == "" {
 			typ = "cache"
 		}
-		// Gather process names: derive from path basename and append any
-		// explicit ProcessNames from the target (future config field).
-		processNames := processNamesFromTarget(t)
-		items = append(items, resolveSubfoldersWithProcess(t, homeDir, typ, t.BundleID, processNames)...)
+		for _, tt := range expandGlobs(t, homeDir) {
+			// Gather process names: derive from path basename and append any
+			// explicit ProcessNames from the target (future config field).
+			processNames := processNamesFromTarget(tt)
+			items = append(items, tagItems(resolveSubfoldersWithProcess(tt, homeDir, typ, tt.BundleID, processNames), tt, t.Path)...)
+		}
 	}
 	for _, p := range cfg.EvictionTargets.EnabledOrphanApps {
 		full := expandPath(p, homeDir)
@@ -62,6 +71,36 @@ func ResolveTargets(cfg *config.Config, homeDir string) ([]Item, error) {
 	}
 
 	return items, nil
+}
+
+// expandGlobs returns one target per path matching a glob in t.Path (after
+// "~" expansion); a path without glob characters is returned unchanged.
+func expandGlobs(t config.Target, homeDir string) []config.Target {
+	p := expandPath(t.Path, homeDir)
+	if !strings.ContainsAny(p, "*?[") {
+		return []config.Target{t}
+	}
+	matches, err := filepath.Glob(p)
+	if err != nil {
+		return nil
+	}
+	out := make([]config.Target, 0, len(matches))
+	for _, m := range matches {
+		tt := t
+		tt.Path = m
+		out = append(out, tt)
+	}
+	return out
+}
+
+// tagItems copies the target's scheduling fields onto its resolved items.
+func tagItems(items []Item, t config.Target, key string) []Item {
+	for i := range items {
+		items[i].MinAgeDays = t.MinAgeDays
+		items[i].Schedule = t.Schedule
+		items[i].ScheduleKey = key
+	}
+	return items
 }
 
 // processNamesFromTarget derives process names from a Target. It uses the path
