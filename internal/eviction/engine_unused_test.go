@@ -322,3 +322,57 @@ func TestUnusedImagesDefaultStatePathUnderHome(t *testing.T) {
 		t.Errorf("default state file missing: %v", err)
 	}
 }
+
+func TestUnusedImagesProtectedNeverRemovedNorListed(t *testing.T) {
+	// arrange
+	e := newUnusedEnv(t, config.Docker{ProtectedImages: []string{"idle:*"}})
+	e.run(t, true, 90, unusedT0)
+
+	// act
+	res := e.run(t, true, 90, unusedT0.Add(49*time.Hour))
+
+	// assert
+	if len(e.fd.removed) != 0 {
+		t.Errorf("protected image removed: %v", e.fd.removed)
+	}
+	if len(res.Docker.UnusedImages) != 0 {
+		t.Errorf("UnusedImages = %v, want none", res.Docker.UnusedImages)
+	}
+	if res.Docker.ImagesBytes != 0 {
+		t.Errorf("ImagesBytes = %d, want 0", res.Docker.ImagesBytes)
+	}
+}
+
+func TestUnusedImagesProtectedByIDNotInDryRun(t *testing.T) {
+	// arrange
+	e := newUnusedEnv(t, config.Docker{ProtectedImages: []string{"sha256:idle"}})
+	e.run(t, true, 90, unusedT0)
+
+	// act
+	res := e.run(t, false, 90, unusedT0.Add(49*time.Hour))
+
+	// assert
+	if len(res.Docker.UnusedImages) != 0 || res.Docker.ImagesBytes != 0 {
+		t.Errorf("dry-run listed protected image: %v bytes=%d", res.Docker.UnusedImages, res.Docker.ImagesBytes)
+	}
+	if len(e.fd.removed) != 0 {
+		t.Errorf("removed = %v", e.fd.removed)
+	}
+}
+
+func TestUnusedImagesUnprotectedStillRemovedWhenOtherProtected(t *testing.T) {
+	// arrange
+	e := newUnusedEnv(t, config.Docker{ProtectedImages: []string{"postgres:*"}})
+	e.run(t, true, 90, unusedT0)
+
+	// act
+	res := e.run(t, true, 90, unusedT0.Add(49*time.Hour))
+
+	// assert
+	if !slices.Equal(e.fd.removed, []string{"sha256:idle"}) {
+		t.Errorf("removed = %v, want [sha256:idle]", e.fd.removed)
+	}
+	if !slices.Equal(res.Docker.UnusedImages, []string{"idle:1"}) {
+		t.Errorf("UnusedImages = %v", res.Docker.UnusedImages)
+	}
+}
