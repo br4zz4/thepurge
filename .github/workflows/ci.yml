@@ -6,15 +6,59 @@ on:
       - main
   pull_request:
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      darwin: ${{ steps.filter.outputs.darwin }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - id: filter
+        name: macOS-relevant files changed
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ -z "$BASE" ]; then
+            echo "darwin=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if git diff --name-only "$BASE"...HEAD | grep -Eq 'darwin|^internal/(fsutil|service)/|^config/default\.go|^go\.(mod|sum)$|^Makefile$|^\.github/'; then
+            echo "darwin=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "darwin=false" >> "$GITHUB_OUTPUT"
+          fi
+
   test:
-    strategy:
-      fail-fast: false
-      matrix:
-        os:
-          - macos-latest
-          - ubuntu-latest
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: go.sum
+
+      - name: vet
+        run: go vet ./...
+
+      - name: unit tests
+        run: go test ./...
+
+      - name: build
+        run: make build
+
+  test-macos:
+    needs: changes
+    if: needs.changes.outputs.darwin == 'true'
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
 
