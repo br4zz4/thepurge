@@ -48,6 +48,7 @@ func (e *unusedEnv) run(t *testing.T, apply bool, free int64, now time.Time) Run
 		HomeDir:         e.home,
 		DiskUsage:       fakeDiskUsage(free, 1000),
 		Docker:          e.fd,
+		Colima:          &fakeTrimmer{},
 		DockerStatePath: e.state,
 		Now:             func() time.Time { return now },
 	})

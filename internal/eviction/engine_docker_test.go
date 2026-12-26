@@ -158,7 +158,7 @@ func TestDockerApplyPrunesDanglingAndBuilder(t *testing.T) {
 	home, _ := dockerHome(t)
 	fd := newFakeDocker()
 	cfg := dockerCfg(config.Docker{Enabled: true, DanglingImages: true, BuilderCache: true})
-	opts := EngineOptions{Apply: true, HomeDir: home, DiskUsage: fakeDiskUsage(90, 1000), Docker: fd}
+	opts := EngineOptions{Apply: true, HomeDir: home, DiskUsage: fakeDiskUsage(90, 1000), Docker: fd, Colima: &fakeTrimmer{}}
 
 	// act
 	res, err := Run(cfg, opts)
@@ -190,7 +190,7 @@ func TestDockerApplyBuilderCacheOffSkipsBuilderPrune(t *testing.T) {
 	home, _ := dockerHome(t)
 	fd := newFakeDocker()
 	cfg := dockerCfg(config.Docker{Enabled: true, DanglingImages: true})
-	opts := EngineOptions{Apply: true, HomeDir: home, DiskUsage: fakeDiskUsage(90, 1000), Docker: fd}
+	opts := EngineOptions{Apply: true, HomeDir: home, DiskUsage: fakeDiskUsage(90, 1000), Docker: fd, Colima: &fakeTrimmer{}}
 
 	// act
 	_, err := Run(cfg, opts)
@@ -209,7 +209,7 @@ func TestDockerApplyDanglingOffSkipsImagePrune(t *testing.T) {
 	home, _ := dockerHome(t)
 	fd := newFakeDocker()
 	cfg := dockerCfg(config.Docker{Enabled: true, BuilderCache: true})
-	opts := EngineOptions{Apply: true, HomeDir: home, DiskUsage: fakeDiskUsage(90, 1000), Docker: fd}
+	opts := EngineOptions{Apply: true, HomeDir: home, DiskUsage: fakeDiskUsage(90, 1000), Docker: fd, Colima: &fakeTrimmer{}}
 
 	// act
 	_, err := Run(cfg, opts)
@@ -228,7 +228,7 @@ func TestDockerDisabledMakesNoCalls(t *testing.T) {
 	home, _ := dockerHome(t)
 	fd := newFakeDocker()
 	cfg := dockerCfg(config.Docker{Enabled: false, DanglingImages: true, BuilderCache: true})
-	opts := EngineOptions{Apply: true, HomeDir: home, DiskUsage: fakeDiskUsage(90, 1000), Docker: fd}
+	opts := EngineOptions{Apply: true, HomeDir: home, DiskUsage: fakeDiskUsage(90, 1000), Docker: fd, Colima: &fakeTrimmer{}}
 
 	// act
 	res, err := Run(cfg, opts)
@@ -251,7 +251,7 @@ func TestDockerBinaryMissingSkipsWithReason(t *testing.T) {
 	fd := newFakeDocker()
 	fd.status = docker.StatusBinaryMissing
 	cfg := dockerCfg(config.Docker{Enabled: true, DanglingImages: true, BuilderCache: true})
-	opts := EngineOptions{Apply: true, HomeDir: home, DiskUsage: fakeDiskUsage(90, 1000), Docker: fd}
+	opts := EngineOptions{Apply: true, HomeDir: home, DiskUsage: fakeDiskUsage(90, 1000), Docker: fd, Colima: &fakeTrimmer{}}
 
 	// act
 	res, err := Run(cfg, opts)
@@ -280,7 +280,7 @@ func TestDockerDaemonDownSkipsWithReason(t *testing.T) {
 	fd := newFakeDocker()
 	fd.status = docker.StatusDaemonDown
 	cfg := dockerCfg(config.Docker{Enabled: true, DanglingImages: true, BuilderCache: true})
-	opts := EngineOptions{Apply: true, HomeDir: home, DiskUsage: fakeDiskUsage(90, 1000), Docker: fd}
+	opts := EngineOptions{Apply: true, HomeDir: home, DiskUsage: fakeDiskUsage(90, 1000), Docker: fd, Colima: &fakeTrimmer{}}
 
 	// act
 	res, err := Run(cfg, opts)
@@ -311,7 +311,7 @@ func TestDockerRunsEvenWhenFileEvictionRecoveredDisk(t *testing.T) {
 		}
 		return 900, 1000, nil
 	}
-	opts := EngineOptions{Apply: true, HomeDir: home, DiskUsage: usage, Docker: fd}
+	opts := EngineOptions{Apply: true, HomeDir: home, DiskUsage: usage, Docker: fd, Colima: &fakeTrimmer{}}
 
 	// act
 	res, err := Run(cfg, opts)
@@ -405,7 +405,7 @@ func TestDockerRunsAfterFileEviction(t *testing.T) {
 		_, err := os.Stat(file)
 		fileGoneAtPrune = err != nil
 	}}
-	opts := EngineOptions{Apply: true, HomeDir: home, DiskUsage: fakeDiskUsage(90, 1000), Docker: wrapped}
+	opts := EngineOptions{Apply: true, HomeDir: home, DiskUsage: fakeDiskUsage(90, 1000), Docker: wrapped, Colima: &fakeTrimmer{}}
 
 	// act
 	_, err := Run(cfg, opts)
@@ -437,7 +437,7 @@ func TestDockerNotRunAboveThreshold(t *testing.T) {
 	home, _ := dockerHome(t)
 	fd := newFakeDocker()
 	cfg := dockerCfg(config.Docker{Enabled: true, DanglingImages: true, BuilderCache: true})
-	opts := EngineOptions{Apply: true, HomeDir: home, DiskUsage: fakeDiskUsage(500, 1000), Docker: fd}
+	opts := EngineOptions{Apply: true, HomeDir: home, DiskUsage: fakeDiskUsage(500, 1000), Docker: fd, Colima: &fakeTrimmer{}}
 
 	// act
 	_, err := Run(cfg, opts)
@@ -476,7 +476,7 @@ func TestDockerApplyPruneFailureGoesToErrorsNotSkipped(t *testing.T) {
 	fd := newFakeDocker()
 	fd.pruneErr = map[docker.PruneKind]error{docker.PruneDangling: errors.New("boom")}
 	cfg := dockerCfg(config.Docker{Enabled: true, DanglingImages: true, BuilderCache: true})
-	opts := EngineOptions{Apply: true, HomeDir: home, DiskUsage: fakeDiskUsage(90, 1000), Docker: fd}
+	opts := EngineOptions{Apply: true, HomeDir: home, DiskUsage: fakeDiskUsage(90, 1000), Docker: fd, Colima: &fakeTrimmer{}}
 
 	// act
 	res, err := Run(cfg, opts)
