@@ -105,6 +105,24 @@ cleaner has no business reading them, and touching them makes macOS prompt for
 access it re-prompts on every new binary. `Desktop`, `Documents` and `Downloads`
 are not skipped — pointing a target there is an explicit choice.
 
+### Per-target age and daily targets
+
+A target may set its own `min_age_days` (overrides `retention.min_age_days`),
+use `*`/`?`/`[` globs in `path` (one match per directory, e.g. every git
+worktree), and set `daily: true` to be evicted once every 24h on
+`run --apply` even when free space is above the threshold. Below the threshold
+all targets run as usual. The last daily run is kept in
+`~/.local/state/thepurge/daily.json`.
+
+```yaml
+eviction_targets:
+  safe_caches:
+    - path: ~/work/app/.worktrees/*/code/tmp/cache
+      type: cache
+      min_age_days: 1
+      daily: true
+```
+
 ### Docker cleanup
 
 ```yaml

@@ -26,6 +26,7 @@ type EngineOptions struct {
 	IsAppInstalled   func(appPath string) (bool, string)            // app installation check for orphan detection (default: checkApplications).
 	ExcludePaths     []string                                       // paths never to delete (e.g. the app own log).
 	IgnoreThreshold  bool
+	DailyStatePath   string           // where the last daily run is kept (default: ~/.local/state/thepurge/daily.json).
 	DockerStatePath  string           // where image last-use times are kept (default: ~/.local/state/thepurge/docker-images.json).
 	Now              func() time.Time // clock (default: time.Now).
 	Docker           docker.Ops       // docker cleanup backend (default: real docker CLI).
@@ -40,6 +41,7 @@ type RunResult struct {
 	Skipped        []string
 	AppSkipped     []string // paths skipped because the owning app was running.
 	Docker         DockerResult
+	DailyOnly      bool // free space was fine; only daily targets were evaluated.
 }
 
 // Run performs one eviction pass: it measures free space and, when below
@@ -72,14 +74,28 @@ func Run(cfg *config.Config, opts EngineOptions) (RunResult, error) {
 		return res, err
 	}
 	usage := observeImages(cfg, opts, home)
+	dailyOnly := false
 	if free >= threshold && !opts.IgnoreThreshold {
-		res.UnderThreshold = true
-		return res, nil
+		if !dailyDue(cfg, opts, home) {
+			res.UnderThreshold = true
+			return res, nil
+		}
+		dailyOnly = true
+		res.DailyOnly = true
 	}
 
 	items, err := ResolveTargets(cfg, home)
 	if err != nil {
 		return res, err
+	}
+	if dailyOnly {
+		daily := items[:0]
+		for _, it := range items {
+			if it.Daily {
+				daily = append(daily, it)
+			}
+		}
+		items = daily
 	}
 
 	// Filter out items whose apps are running (unless Force).
@@ -183,7 +199,12 @@ func Run(cfg *config.Config, opts EngineOptions) (RunResult, error) {
 	res.FreedBytes = del.FreedBytes
 	res.Skipped = append(res.Skipped, del.Skipped...)
 
-	res.Docker = runDockerPhase(cfg, opts, usage)
+	if !dailyOnly {
+		res.Docker = runDockerPhase(cfg, opts, usage)
+	}
+	if opts.Apply && hasDaily(cfg) {
+		markDaily(opts, home)
+	}
 	return res, nil
 }
 

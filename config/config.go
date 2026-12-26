@@ -47,6 +47,11 @@ type Target struct {
 	Subfolders []string `yaml:"subfolders"`
 	Pattern    string   `yaml:"pattern"`
 	BundleID   string   `yaml:"bundle_id"`
+	// MinAgeDays overrides retention.min_age_days for this target (0 = global).
+	MinAgeDays int `yaml:"min_age_days"`
+	// Daily makes the target evict once every 24h on `run --apply`, even when
+	// free space is above the threshold. Path may contain * ? [ globs.
+	Daily bool `yaml:"daily"`
 }
 
 type EvictionTargets struct {
@@ -112,6 +117,13 @@ type Config struct {
 // Validate checks hook definitions: each needs exactly one of path/command and
 // a non-negative timeout.
 func Validate(c *Config) error {
+	for _, list := range [][]Target{c.EvictionTargets.SafeCaches, c.EvictionTargets.Logs, c.EvictionTargets.VolatileApps} {
+		for _, t := range list {
+			if t.MinAgeDays < 0 {
+				return fmt.Errorf("eviction target %q: min_age_days must not be negative", t.Path)
+			}
+		}
+	}
 	if c.Docker.UnusedMinAgeHours < 0 {
 		return fmt.Errorf("docker.unused_min_age_hours must not be negative")
 	}
