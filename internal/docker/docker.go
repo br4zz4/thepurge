@@ -248,7 +248,21 @@ func (c *Client) InUseImageIDs(ctx context.Context) (map[string]bool, error) {
 }
 
 // RemoveImage removes one image without force, so docker refuses if it is in use.
+// Docker rejects removal by ID while an image carries several tags, so each
+// tag is removed in turn; the image is deleted with its last tag.
 func (c *Client) RemoveImage(ctx context.Context, id string) error {
-	_, err := c.run(ctx, pruneTimeout, "image", "rm", id)
-	return err
+	out, err := c.run(ctx, queryTimeout, "image", "inspect", "--format", "{{range .RepoTags}}{{println .}}{{end}}", id)
+	if err != nil {
+		return err
+	}
+	refs := strings.Fields(out)
+	if len(refs) == 0 {
+		refs = []string{id}
+	}
+	for _, ref := range refs {
+		if _, err := c.run(ctx, pruneTimeout, "image", "rm", ref); err != nil {
+			return err
+		}
+	}
+	return nil
 }

@@ -18,6 +18,9 @@ case "$1 $2" in
   "container ls")
     printf '%b' "$FAKE_CONTAINER_LS"
     ;;
+  "image inspect")
+    printf '%b' "$FAKE_REPO_TAGS"
+    ;;
   "image rm")
     if [ -n "$FAKE_RM_FAIL" ]; then
       echo "conflict: image is being used" >&2
@@ -153,9 +156,21 @@ func TestInUseImageIDsNoContainersSkipsInspect(t *testing.T) {
 	}
 }
 
-func TestRemoveImageRunsWithoutForce(t *testing.T) {
+func rmCalls(t *testing.T, logFile string) []string {
+	t.Helper()
+	var rms []string
+	for _, call := range readCalls(t, logFile) {
+		if strings.HasPrefix(call, "image rm") {
+			rms = append(rms, call)
+		}
+	}
+	return rms
+}
+
+func TestRemoveImageRemovesEachTagWithoutForce(t *testing.T) {
 	// arrange
 	c, logFile := newImagesFake(t)
+	t.Setenv("FAKE_REPO_TAGS", "app:1\\napp:latest\\n")
 
 	// act
 	err := c.RemoveImage(context.Background(), "sha256:aaa")
@@ -164,14 +179,41 @@ func TestRemoveImageRunsWithoutForce(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RemoveImage() error = %v", err)
 	}
-	if calls := readCalls(t, logFile); !slices.Equal(calls, []string{"image rm sha256:aaa"}) {
-		t.Errorf("calls = %v, want [image rm sha256:aaa]", calls)
+	calls := readCalls(t, logFile)
+	if len(calls) == 0 || !strings.HasPrefix(calls[0], "image inspect") || !strings.HasSuffix(calls[0], "sha256:aaa") {
+		t.Errorf("first call must inspect the id; calls = %v", calls)
+	}
+	if rms := rmCalls(t, logFile); !slices.Equal(rms, []string{"image rm app:1", "image rm app:latest"}) {
+		t.Errorf("rm calls = %v, want one per tag", rms)
+	}
+	for _, call := range calls {
+		if call == "image rm sha256:aaa" || slices.Contains(strings.Fields(call), "-f") || slices.Contains(strings.Fields(call), "--force") {
+			t.Errorf("unexpected call %q; calls = %v", call, calls)
+		}
+	}
+}
+
+func TestRemoveImageWithoutTagsFallsBackToID(t *testing.T) {
+	// arrange
+	c, logFile := newImagesFake(t)
+	t.Setenv("FAKE_REPO_TAGS", "")
+
+	// act
+	err := c.RemoveImage(context.Background(), "sha256:aaa")
+
+	// assert
+	if err != nil {
+		t.Fatalf("RemoveImage() error = %v", err)
+	}
+	if rms := rmCalls(t, logFile); !slices.Equal(rms, []string{"image rm sha256:aaa"}) {
+		t.Errorf("rm calls = %v, want [image rm sha256:aaa]", rms)
 	}
 }
 
 func TestRemoveImageFailureReturnsStderr(t *testing.T) {
 	// arrange
 	c, _ := newImagesFake(t)
+	t.Setenv("FAKE_REPO_TAGS", "app:1\\n")
 	t.Setenv("FAKE_RM_FAIL", "1")
 
 	// act
@@ -180,5 +222,23 @@ func TestRemoveImageFailureReturnsStderr(t *testing.T) {
 	// assert
 	if err == nil || !strings.Contains(err.Error(), "image is being used") {
 		t.Errorf("RemoveImage() error = %v, want stderr included", err)
+	}
+}
+
+func TestRemoveImageStopsAtFirstFailingTag(t *testing.T) {
+	// arrange
+	c, logFile := newImagesFake(t)
+	t.Setenv("FAKE_REPO_TAGS", "app:1\\napp:latest\\n")
+	t.Setenv("FAKE_RM_FAIL", "1")
+
+	// act
+	err := c.RemoveImage(context.Background(), "sha256:aaa")
+
+	// assert
+	if err == nil || !strings.Contains(err.Error(), "image is being used") {
+		t.Fatalf("RemoveImage() error = %v, want stderr included", err)
+	}
+	if rms := rmCalls(t, logFile); !slices.Equal(rms, []string{"image rm app:1"}) {
+		t.Errorf("rm calls = %v, want only the first tag", rms)
 	}
 }
