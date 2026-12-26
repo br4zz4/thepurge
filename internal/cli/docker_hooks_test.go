@@ -899,3 +899,55 @@ func TestRunEvictionDockerDryRunPrintsUnusedImages(t *testing.T) {
 		t.Errorf("dry-run must not remove; removed = %v", sd.removed)
 	}
 }
+
+func dailyCfg(e evictionEnv, h config.Hooks) *config.Config {
+	cfg := e.cfg(h, config.Docker{})
+	cfg.EvictionTargets.SafeCaches[0].Daily = true
+	return cfg
+}
+
+func TestRunEvictionDailyOnlyPrintsMessage(t *testing.T) {
+	// arrange
+	e := newEvictionEnv(t)
+	cfg := dailyCfg(e, config.Hooks{})
+	opts := e.opts(true, 500, nil)
+	opts.DailyStatePath = filepath.Join(t.TempDir(), "daily.json")
+	var out bytes.Buffer
+
+	// act
+	code, err := runEviction(cfg, opts, &out)
+
+	// assert
+	if err != nil || code != 0 {
+		t.Fatalf("runEviction = %d, %v", code, err)
+	}
+	if !strings.Contains(out.String(), "above threshold — daily targets only") {
+		t.Errorf("missing daily-only message; out:\n%s", out.String())
+	}
+	if e.fileExists() {
+		t.Error("daily file should be deleted")
+	}
+}
+
+func TestRunEvictionDailyOnlyFreeingNothingDoesNotFireOnFailure(t *testing.T) {
+	// arrange
+	e := newEvictionEnv(t)
+	if err := os.Remove(e.target); err != nil {
+		t.Fatal(err)
+	}
+	cfg := dailyCfg(e, config.Hooks{OnFailure: []config.Hook{e.record("fail")}})
+	opts := e.opts(true, 500, nil)
+	opts.DailyStatePath = filepath.Join(t.TempDir(), "daily.json")
+	var out bytes.Buffer
+
+	// act
+	code, err := runEviction(cfg, opts, &out)
+
+	// assert
+	if err != nil || code != 0 {
+		t.Fatalf("runEviction = %d, %v", code, err)
+	}
+	if got := e.lines(t); len(got) != 0 {
+		t.Errorf("on_failure must not fire on daily-only; log = %v", got)
+	}
+}

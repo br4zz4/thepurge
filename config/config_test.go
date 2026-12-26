@@ -111,3 +111,40 @@ func TestLoadSpecFixture(t *testing.T) {
 		t.Errorf("Retention.MinAgeDays = %v, want 7", cfg.Retention.MinAgeDays)
 	}
 }
+
+func TestValidateRejectsNegativeTargetMinAgeDays(t *testing.T) {
+	lists := map[string]func(Target) EvictionTargets{
+		"safe_caches":   func(x Target) EvictionTargets { return EvictionTargets{SafeCaches: []Target{x}} },
+		"logs":          func(x Target) EvictionTargets { return EvictionTargets{Logs: []Target{x}} },
+		"volatile_apps": func(x Target) EvictionTargets { return EvictionTargets{VolatileApps: []Target{x}} },
+	}
+	for name, mk := range lists {
+		t.Run(name, func(t *testing.T) {
+			// arrange
+			cfg := &Config{EvictionTargets: mk(Target{Path: "~/x", MinAgeDays: -1})}
+
+			// act
+			err := Validate(cfg)
+
+			// assert
+			if err == nil || !strings.Contains(err.Error(), "min_age_days") {
+				t.Errorf("Validate() = %v, want min_age_days error", err)
+			}
+		})
+	}
+}
+
+func TestValidateAcceptsZeroAndPositiveTargetMinAgeDays(t *testing.T) {
+	// arrange
+	cfg := &Config{EvictionTargets: EvictionTargets{
+		SafeCaches: []Target{{Path: "~/a", MinAgeDays: 0}, {Path: "~/b", MinAgeDays: 3, Daily: true}},
+	}}
+
+	// act
+	err := Validate(cfg)
+
+	// assert
+	if err != nil {
+		t.Errorf("Validate() = %v, want nil", err)
+	}
+}

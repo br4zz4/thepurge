@@ -188,3 +188,122 @@ func TestItemFieldsAreExported(t *testing.T) {
 		BundleID: "b", ProcessNames: []string{"p"}, RespectRunning: true,
 	}
 }
+
+func mkdirs(t *testing.T, paths ...string) {
+	t.Helper()
+	for _, p := range paths {
+		if err := os.MkdirAll(p, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestExpandGlobsMultipleMatches(t *testing.T) {
+	// arrange
+	root := t.TempDir()
+	mkdirs(t, filepath.Join(root, "wt", "a", "cache"), filepath.Join(root, "wt", "b", "cache"))
+	tgt := config.Target{Path: filepath.Join(root, "wt", "*", "cache"), Type: "cache", MinAgeDays: 3, Daily: true}
+
+	// act
+	got := expandGlobs(tgt, "/unused")
+
+	// assert
+	if len(got) != 2 {
+		t.Fatalf("got %d targets, want 2", len(got))
+	}
+	for i, name := range []string{"a", "b"} {
+		if want := filepath.Join(root, "wt", name, "cache"); got[i].Path != want {
+			t.Errorf("got[%d].Path = %q, want %q", i, got[i].Path, want)
+		}
+		if got[i].MinAgeDays != 3 || !got[i].Daily || got[i].Type != "cache" {
+			t.Errorf("got[%d] lost fields: %+v", i, got[i])
+		}
+	}
+}
+
+func TestExpandGlobsNoMatches(t *testing.T) {
+	// arrange
+	root := t.TempDir()
+
+	// act
+	got := expandGlobs(config.Target{Path: filepath.Join(root, "nope", "*")}, "/unused")
+
+	// assert
+	if len(got) != 0 {
+		t.Errorf("got %d targets, want 0", len(got))
+	}
+}
+
+func TestExpandGlobsWithoutGlobReturnsUnchanged(t *testing.T) {
+	// arrange
+	tgt := config.Target{Path: "/does/not/exist", Type: "log"}
+
+	// act
+	got := expandGlobs(tgt, "/unused")
+
+	// assert
+	if len(got) != 1 || got[0].Path != tgt.Path {
+		t.Errorf("got %+v, want the target unchanged", got)
+	}
+}
+
+func TestExpandGlobsExpandsHomeBeforeGlob(t *testing.T) {
+	// arrange
+	home := t.TempDir()
+	mkdirs(t, filepath.Join(home, "work", "x"), filepath.Join(home, "work", "y"))
+
+	// act
+	got := expandGlobs(config.Target{Path: "~/work/*"}, home)
+
+	// assert
+	if len(got) != 2 {
+		t.Fatalf("got %d targets, want 2", len(got))
+	}
+	if got[0].Path != filepath.Join(home, "work", "x") || got[1].Path != filepath.Join(home, "work", "y") {
+		t.Errorf("unexpected paths: %q, %q", got[0].Path, got[1].Path)
+	}
+}
+
+func TestResolveTargetsGlobYieldsItemPerMatchWithFields(t *testing.T) {
+	// arrange
+	home := t.TempDir()
+	mkdirs(t, filepath.Join(home, "w", "a"), filepath.Join(home, "w", "b"))
+	cfg := &config.Config{EvictionTargets: config.EvictionTargets{
+		SafeCaches: []config.Target{{Path: "~/w/*", Type: "cache", MinAgeDays: 2, Daily: true}},
+	}}
+
+	// act
+	items, err := ResolveTargets(cfg, home)
+
+	// assert
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 2 {
+		t.Fatalf("got %d items, want 2", len(items))
+	}
+	for _, it := range items {
+		if it.MinAgeDays != 2 || !it.Daily {
+			t.Errorf("item %q: MinAgeDays=%d Daily=%v", it.Path, it.MinAgeDays, it.Daily)
+		}
+	}
+}
+
+func TestResolveTargetsGlobWithoutMatchesYieldsNoItems(t *testing.T) {
+	// arrange
+	home := t.TempDir()
+	cfg := &config.Config{EvictionTargets: config.EvictionTargets{
+		SafeCaches: []config.Target{{Path: "~/missing/*", Type: "cache"}},
+	}}
+
+	// act
+	items, err := ResolveTargets(cfg, home)
+
+	// assert
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 0 {
+		t.Errorf("got %d items, want 0", len(items))
+	}
+}
