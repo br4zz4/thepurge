@@ -141,12 +141,12 @@ eviction_targets:
     - path: ~/Library/Logs
       type: log
       pattern: "*"
-    # Rails logs of every worktree, every hour, anything older than a day
-    - path: ~/workspace/brazza-tech/lunetamagica/.worktrees/*/modules/core/code/log
+    # Rails logs of every project and every git worktree, hourly, files older than a day
+    - path: ~/workspace/acme/*/modules/*/code/log
       type: log
       min_age_days: 1
       schedule: "@hourly"
-    - path: ~/workspace/brazza-tech/lunetamagica/modules/core/code/log
+    - path: ~/workspace/acme/*/.worktrees/*/modules/*/code/log
       type: log
       min_age_days: 1
       schedule: "@hourly"
@@ -164,23 +164,32 @@ eviction_targets:
     - path: ~/Library/Application Support/Code
       type: cache
       subfolders: [CachedExtensionVSIXs, Cache, CachedData]
-    # Regenerable build output, once a day at 04:00 (runs on the next pass if the Mac was asleep)
-    - path: ~/workspace/brazza-tech/lunetamagica/modules/core/code/.ci-cache
+    # Regenerable build output, once a day at 04:00 (runs on the next pass if the Mac was asleep).
+    # One entry for the projects, one for their worktrees: a glob cannot make ".worktrees/*" optional.
+    - path: ~/workspace/acme/*/modules/*/code/.ci-cache
       type: cache
       min_age_days: 1
       schedule: "0 4 * * *"
-    - path: ~/workspace/brazza-tech/lunetamagica/.worktrees/*/modules/core/code/.ci-cache
+    - path: ~/workspace/acme/*/.worktrees/*/modules/*/code/.ci-cache
       type: cache
       min_age_days: 1
       schedule: "0 4 * * *"
-    - path: ~/workspace/brazza-tech/lunetamagica/modules/core/code/tmp/cache
+    - path: ~/workspace/acme/*/modules/*/code/tmp/cache
       type: cache
       min_age_days: 1
       schedule: "@daily"
-    - path: ~/workspace/brazza-tech/lunetamagica/modules/core/infra/terraform/gcp/envs/*/.terraform
+    - path: ~/workspace/acme/*/.worktrees/*/modules/*/code/tmp/cache
+      type: cache
+      min_age_days: 1
+      schedule: "@daily"
+    - path: ~/workspace/acme/*/modules/*/infra/terraform/*/envs/*/.terraform
       type: cache
       min_age_days: 7
       schedule: "0 4 * * 1"      # Mondays
+    - path: ~/workspace/acme/*/.worktrees/*/modules/*/infra/terraform/*/envs/*/.terraform
+      type: cache
+      min_age_days: 7
+      schedule: "0 4 * * 1"
 
   volatile_apps:                 # skipped while the app is running
     - path: ~/Library/Containers/com.tinyspeck.slackmacgap/Data/Library/Caches
@@ -247,15 +256,24 @@ immutable. Everything that matches is a candidate; `max_bytes_per_run` (empty
 
 #### Globs in `path`
 
-`path` may contain `*`, `?` or `[...]`. Each existing match becomes its own
-target with the same settings, which suits folders that come and go, such as
-one directory per git worktree:
+`path` may contain `*`, `?` or `[...]`, matched per path segment like a shell
+(`*` never crosses a `/`; there is no `**` and no `{a,b}`). Each existing match
+becomes its own target with the same settings, which suits folders that come
+and go, such as one directory per project or git worktree:
 
 ```yaml
-- path: ~/work/app/.worktrees/*/code/tmp/cache
+- path: ~/workspace/acme/*/modules/*/code/tmp/cache              # every project and module
+- path: ~/workspace/acme/*/.worktrees/*/modules/*/code/tmp/cache  # and every worktree of them
 ```
 
-A glob with no match is silently skipped.
+A glob with no match is silently skipped, so a target can be written before its
+folder exists. Because a glob cannot make a segment optional, a project folder
+and its `.worktrees/*` need two entries.
+
+Prefer a glob in `path` over `pattern`. `pattern` is matched against every
+component of every file below `path`, so pointing `path` at a whole workspace
+with `pattern: ".ci-cache"` would walk every `node_modules` in it. A glob in
+`path` goes straight to the folders it names.
 
 #### Schedules
 
@@ -265,15 +283,15 @@ A target with `schedule` also runs on its own clock, regardless of free space:
 ```yaml
 eviction_targets:
   safe_caches:
-    - path: ~/work/app/.worktrees/*/code/.ci-cache
+    - path: ~/work/*/.worktrees/*/code/.ci-cache
       type: cache
       schedule: "@daily"
-    - path: ~/work/app/infra/terraform/gcp/envs/*/.terraform
+    - path: ~/work/*/infra/terraform/gcp/envs/*/.terraform
       type: cache
       min_age_days: 7
       schedule: "0 4 * * 1"      # Mondays at 04:00
   logs:
-    - path: ~/work/app/.worktrees/*/code/log
+    - path: ~/work/*/.worktrees/*/code/log
       type: log
       min_age_days: 1
       schedule: "@hourly"
