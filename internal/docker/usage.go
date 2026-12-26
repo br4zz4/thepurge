@@ -3,6 +3,7 @@ package docker
 import (
 	"encoding/json"
 	"os"
+	"path"
 	"path/filepath"
 	"time"
 )
@@ -83,4 +84,20 @@ func StaleVolumes(volumes []Volume, inUse map[string]bool, lastUse map[string]ti
 		}
 	}
 	return out
+}
+
+// Protected reports whether any tag (or the ID) of img matches one of the glob
+// patterns, so the image must never be removed.
+func Protected(img Image, patterns []string) bool {
+	for _, pat := range patterns {
+		if ok, _ := path.Match(pat, img.ID); ok {
+			return true
+		}
+		for _, tag := range img.Tags {
+			if ok, _ := path.Match(pat, tag); ok {
+				return true
+			}
+		}
+	}
+	return false
 }
