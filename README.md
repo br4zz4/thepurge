@@ -223,7 +223,12 @@ make vet
 make fmt
 ```
 
-CI runs the suite on macOS, Ubuntu and Arch (container). Releases are cut by
+CI runs the suite on Ubuntu and Arch (container) for every change. The macOS
+job runs on every push to `main`, and on a pull request only when it touches
+macOS-specific files (`*darwin*`, `internal/fsutil/`, `internal/service/`,
+`config/default.go`, `go.mod`/`go.sum`, `Makefile`, `.github/`), because the
+hosted macOS runners often queue for many minutes. A new push cancels the
+previous run of the same ref. Releases are cut by
 pushing a `v*` tag; `.github/workflows/release.yml` runs the tests and
 GoReleaser builds both platforms with the tag stamped into
 `internal/version.Version`.
