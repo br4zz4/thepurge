@@ -190,6 +190,15 @@ macOS, and via the `FS_IMMUTABLE_FL`/`FS_APPEND_FL` inode flags (`chattr +i`) on
 Linux. Failure notifications use `osascript` on macOS and `notify-send` on Linux
 (skipped when libnotify is absent).
 
+### Stable signing (macOS)
+
+An ad-hoc binary gets a new identity on every build, so TCC prompts again after
+each `make install`. `make install` signs the binary with a code-signing
+identity named `thepurge-local-signing` (override with `SIGN_IDENTITY=`) when it
+exists in the login keychain, which keeps the grant across reinstalls. Create a
+self-signed one with `openssl req -x509 ... -addext extendedKeyUsage=codeSigning`,
+import it into the login keychain and trust it for code signing.
+
 ## Uninstall
 
 ```sh
