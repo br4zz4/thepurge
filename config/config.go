@@ -67,9 +67,13 @@ type Docker struct {
 	DanglingImages bool `yaml:"dangling_images"`
 	BuilderCache   bool `yaml:"builder_cache"`
 	UnusedImages   bool `yaml:"unused_images"`
-	// UnusedMinAgeHours is how long an image must stay without any container
-	// before unused_images removes it. 0 means 48.
-	UnusedMinAgeHours int `yaml:"unused_images_min_age_hours"`
+	UnusedVolumes  bool `yaml:"unused_volumes"`
+	// UnusedMinAgeHours is how long an image or volume must stay without any
+	// container before unused_images / unused_volumes remove it. 0 means 48.
+	UnusedMinAgeHours int `yaml:"unused_min_age_hours"`
+	// LegacyUnusedImagesMinAgeHours reads the pre-volumes key; Load folds it
+	// into UnusedMinAgeHours.
+	LegacyUnusedImagesMinAgeHours int `yaml:"unused_images_min_age_hours,omitempty"`
 }
 
 // Hook is one user command run around an eviction pass. Exactly one of Path
@@ -103,7 +107,7 @@ type Config struct {
 // a non-negative timeout.
 func Validate(c *Config) error {
 	if c.Docker.UnusedMinAgeHours < 0 {
-		return fmt.Errorf("docker.unused_images_min_age_hours must not be negative")
+		return fmt.Errorf("docker.unused_min_age_hours must not be negative")
 	}
 	events := []struct {
 		name  string
@@ -138,6 +142,10 @@ func Load(path string) (*Config, error) {
 	if err := yaml.Unmarshal(b, &c); err != nil {
 		return nil, err
 	}
+	if c.Docker.UnusedMinAgeHours == 0 {
+		c.Docker.UnusedMinAgeHours = c.Docker.LegacyUnusedImagesMinAgeHours
+	}
+	c.Docker.LegacyUnusedImagesMinAgeHours = 0
 	return &c, nil
 }
 

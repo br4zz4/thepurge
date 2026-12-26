@@ -26,6 +26,14 @@ type stubDocker struct {
 	images      []docker.Image
 	inUse       map[string]bool
 	removed     []string
+	volumes     []docker.Volume
+	volRemoved  []string
+}
+
+func (s *stubDocker) Volumes(context.Context) ([]docker.Volume, error) { return s.volumes, nil }
+func (s *stubDocker) RemoveVolume(_ context.Context, name string) error {
+	s.volRemoved = append(s.volRemoved, name)
+	return nil
 }
 
 func (s *stubDocker) Probe(context.Context) (docker.Status, error) { return s.status, nil }

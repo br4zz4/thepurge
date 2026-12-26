@@ -28,14 +28,24 @@ func (u UsageStore) load() usageState {
 // nothing becomes stale before it has been observed for the full min age.
 // Entries of images that no longer exist are dropped.
 func (u UsageStore) Observe(images []Image, inUse map[string]bool, now time.Time) (map[string]time.Time, error) {
+	ids := make([]string, len(images))
+	for i, img := range images {
+		ids[i] = img.ID
+	}
+	return u.ObserveKeys(ids, inUse, now)
+}
+
+// ObserveKeys is Observe for any resource identified by a string key, such as
+// a volume name.
+func (u UsageStore) ObserveKeys(keys []string, inUse map[string]bool, now time.Time) (map[string]time.Time, error) {
 	old := u.load()
 	st := usageState{}
-	for _, img := range images {
-		last, seen := old[img.ID]
-		if inUse[img.ID] || !seen {
+	for _, k := range keys {
+		last, seen := old[k]
+		if inUse[k] || !seen {
 			last = now
 		}
-		st[img.ID] = last
+		st[k] = last
 	}
 	if err := os.MkdirAll(filepath.Dir(u.Path), 0o755); err != nil {
 		return st, err
@@ -56,6 +66,20 @@ func Stale(images []Image, inUse map[string]bool, lastUse map[string]time.Time, 
 		}
 		if last, ok := lastUse[img.ID]; ok && now.Sub(last) >= minAge {
 			out = append(out, img)
+		}
+	}
+	return out
+}
+
+// StaleVolumes returns the volumes not in use whose last use is at least minAge old.
+func StaleVolumes(volumes []Volume, inUse map[string]bool, lastUse map[string]time.Time, now time.Time, minAge time.Duration) []Volume {
+	var out []Volume
+	for _, v := range volumes {
+		if inUse[v.Name] {
+			continue
+		}
+		if last, ok := lastUse[v.Name]; ok && now.Sub(last) >= minAge {
+			out = append(out, v)
 		}
 	}
 	return out

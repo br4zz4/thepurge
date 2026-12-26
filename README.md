@@ -113,7 +113,8 @@ docker:
   dangling_images: true  # docker image prune -f
   builder_cache: true    # docker builder prune -f
   unused_images: false   # opt-in: also remove tagged images idle for a while
-  unused_images_min_age_hours: 48  # idle time before an image is removed (0 = 48)
+  unused_volumes: false  # opt-in: also remove volumes no container references for a while
+  unused_min_age_hours: 48  # idle time before an image or volume is removed (0 = 48)
 ```
 
 Once free space is below the threshold, a pass evicts everything eligible
@@ -122,14 +123,19 @@ Once free space is below the threshold, a pass evicts everything eligible
 `max_bytes_per_run`; freed bytes are reported separately (`docker freed:`).
 With `unused_images: true` the service records, on every pass, which images
 have a container (running or stopped); an image is removed only after it has
-had none for `unused_images_min_age_hours` (default 48), counted from when
+had none for `unused_min_age_hours` (default 48), counted from when
 thepurge first saw it. The record lives in
 `~/.local/state/thepurge/docker-images.json`, so enabling the option never
-removes anything on the first pass. Images that are tagged and in use are never
+removes anything on the first pass. `unused_volumes: true` does the same for
+volumes that no container references, with the record in
+`docker-volumes.json` and the same `unused_min_age_hours`. Volumes hold data:
+enable it only if everything in them can be recreated. The old key
+`unused_images_min_age_hours` is still read and folded into
+`unused_min_age_hours`. Images that are tagged and in use are never
 touched. Dry-run lists the dangling IDs and the idle images that would go, and
 removes nothing. A missing `docker` binary or a stopped daemon
-is skipped with a warning, never an error. Volumes, networks and stopped
-containers are never touched.
+is skipped with a warning, never an error. Networks and stopped
+containers are never touched, and volumes only with `unused_volumes`.
 
 ### Hooks
 
