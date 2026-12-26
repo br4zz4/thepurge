@@ -128,6 +128,10 @@ func (fakeStatusDocker) InUseImageIDs(context.Context) (map[string]bool, error) 
 func (fakeStatusDocker) RemoveImage(context.Context, string) error {
 	return fmt.Errorf("status must not remove images")
 }
+func (fakeStatusDocker) Volumes(context.Context) ([]docker.Volume, error) { return nil, nil }
+func (fakeStatusDocker) RemoveVolume(context.Context, string) error {
+	return fmt.Errorf("status must not remove volumes")
+}
 func (fakeStatusDocker) Prune(context.Context, docker.PruneKind) (docker.PruneResult, error) {
 	return docker.PruneResult{}, fmt.Errorf("status must not prune")
 }
@@ -148,5 +152,21 @@ func TestStatusWithFakeDockerShowsReclaimable(t *testing.T) {
 	}
 	if strings.Contains(got, "skipped (") {
 		t.Errorf("docker must not be skipped with fake; got:\n%s", got)
+	}
+}
+
+func TestStatusDockerLineShowsVolumesSegment(t *testing.T) {
+	// arrange
+	statusEnv(t, "", true)
+	prev := statusDocker
+	statusDocker = fakeStatusDocker{}
+	t.Cleanup(func() { statusDocker = prev })
+
+	// act
+	got := runStatus(t)
+
+	// assert
+	if !strings.Contains(got, "+ volumes ") || strings.Index(got, "+ volumes ") > strings.Index(got, "+ build cache ") {
+		t.Errorf("want images + volumes + build cache; got:\n%s", got)
 	}
 }

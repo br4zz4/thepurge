@@ -56,7 +56,7 @@ func TestConfigSetUnusedMinAgeHoursPersists(t *testing.T) {
 	if getCode != 0 || strings.TrimSpace(getOut) != unusedAgeKey+": 96" {
 		t.Errorf("get = %q (code %d), want 96", getOut, getCode)
 	}
-	if !strings.Contains(string(data), "unused_images_min_age_hours: 96") {
+	if !strings.Contains(string(data), "unused_min_age_hours: 96") {
 		t.Errorf("value not persisted in file:\n%s", data)
 	}
 }

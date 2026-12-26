@@ -28,6 +28,18 @@ type fakeDocker struct {
 	removed     []string
 	rmErr       map[string]error
 	imagesCalls int
+	volumes     []docker.Volume
+	volRemoved  []string
+	volRmErr    map[string]error
+}
+
+func (f *fakeDocker) Volumes(context.Context) ([]docker.Volume, error) {
+	return f.volumes, nil
+}
+
+func (f *fakeDocker) RemoveVolume(_ context.Context, name string) error {
+	f.volRemoved = append(f.volRemoved, name)
+	return f.volRmErr[name]
 }
 
 func (f *fakeDocker) Images(context.Context) ([]docker.Image, error) {
