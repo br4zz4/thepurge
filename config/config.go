@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -77,6 +78,9 @@ type Docker struct {
 	// LegacyUnusedImagesMinAgeHours reads the pre-volumes key; Load folds it
 	// into UnusedMinAgeHours.
 	LegacyUnusedImagesMinAgeHours int `yaml:"unused_images_min_age_hours,omitempty"`
+	// ProtectedImages are glob patterns matched against image tags (and IDs);
+	// a matching image is never removed by unused_images.
+	ProtectedImages []string `yaml:"protected_images"`
 }
 
 // ColimaTrimEnabled reports whether the Colima disk trim is on (default on).
@@ -112,6 +116,11 @@ type Config struct {
 // Validate checks hook definitions: each needs exactly one of path/command and
 // a non-negative timeout.
 func Validate(c *Config) error {
+	for _, pat := range c.Docker.ProtectedImages {
+		if _, err := path.Match(pat, ""); err != nil {
+			return fmt.Errorf("docker.protected_images: invalid pattern %q", pat)
+		}
+	}
 	if c.Docker.UnusedMinAgeHours < 0 {
 		return fmt.Errorf("docker.unused_min_age_hours must not be negative")
 	}

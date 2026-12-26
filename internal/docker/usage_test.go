@@ -189,3 +189,35 @@ func TestStaleIgnoresImagesWithoutRecord(t *testing.T) {
 		t.Errorf("Stale() = %+v, want none", got)
 	}
 }
+
+func TestProtected(t *testing.T) {
+	cases := []struct {
+		name     string
+		img      Image
+		patterns []string
+		want     bool
+	}{
+		{"exact tag", Image{ID: "sha256:aaa", Tags: []string{"redis:7"}}, []string{"redis:7"}, true},
+		{"by id", Image{ID: "sha256:aaa", Tags: []string{"redis:7"}}, []string{"sha256:aaa"}, true},
+		{"id glob", Image{ID: "sha256:aaa111", Tags: []string{"x:1"}}, []string{"sha256:aaa*"}, true},
+		{"tag glob", Image{ID: "sha256:aaa", Tags: []string{"postgres:16"}}, []string{"postgres:*"}, true},
+		{"no patterns", Image{ID: "sha256:aaa", Tags: []string{"postgres:16"}}, nil, false},
+		{"empty patterns", Image{ID: "sha256:aaa", Tags: []string{"postgres:16"}}, []string{}, false},
+		{"no match", Image{ID: "sha256:aaa", Tags: []string{"redis:7"}}, []string{"postgres:*"}, false},
+		{"multi-tag only one matches", Image{ID: "sha256:aaa", Tags: []string{"app:1", "postgres:16", "app:latest"}}, []string{"postgres:*"}, true},
+		{"multi-tag none matches", Image{ID: "sha256:aaa", Tags: []string{"app:1", "app:latest"}}, []string{"postgres:*"}, false},
+		{"untagged by id", Image{ID: "sha256:aaa"}, []string{"postgres:*"}, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			// arrange
+			// act
+			got := Protected(tc.img, tc.patterns)
+
+			// assert
+			if got != tc.want {
+				t.Errorf("Protected(%+v, %v) = %v, want %v", tc.img, tc.patterns, got, tc.want)
+			}
+		})
+	}
+}
